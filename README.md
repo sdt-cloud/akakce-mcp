@@ -1,35 +1,193 @@
-# aktuel-mcp
+# Akakçe MCP
 
-**Akakçe MCP kurulumu** · Akakçe.com’da ürün aramak ve satıcı fiyatlarını karşılaştırmak için [Claude ve ChatGPT kurulum rehberine](https://github.com/sdt-cloud/akakce-mcp/tree/akakce-vercel#h%C4%B1zl%C4%B1-kurulum) bakın.
+[![CI](https://github.com/sdt-cloud/akakce-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/sdt-cloud/akakce-mcp/actions/workflows/ci.yml)
+![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-blue)
+![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6)
+![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-green)
 
-**BİM, A101 ve ŞOK** marketlerinin haftalık aktüel ürün kataloglarını, fiyatlarını, geçerlilik tarihlerini ve broşür görsellerini canlı ayrıştırıp yapay zeka istemcilerine (Claude Desktop, Cursor, Gemini CLI vb.) sunan **Model Context Protocol (MCP)** sunucusu.
+**Akakçe.com üzerinde canlı ürün araması** yapan, satıcı fiyatlarını karşılaştıran ve fiyat geçmişini getiren bir **Model Context Protocol (MCP)** sunucusu. Claude, ChatGPT ve Gemini'ye birkaç adımda eklenir, hesap veya API anahtarı gerekmez. Ek olarak **BİM, A101 ve ŞOK** haftalık aktüel kataloglarını da sorgulayabilir.
 
-## Sağlanan MCP Araçları
+> **Önemli:** Bu proje Akakçe.com, BİM, A101 veya ŞOK ile hiçbir resmi bağı, ortaklığı veya onayı olmayan, yalnızca eğitim ve kişisel fiyat araştırması amacıyla geliştirilmiş **resmi olmayan (unofficial)** bir projedir.
 
-1. `aktuel_bu_hafta(market, onlyActiveOrUpcoming?, limitPerMarket?, forceRefresh?)`
-   Seçilen marketin (veya hepsinin) güncel haftalık aktüel kataloğunu, kampanya tarihlerini ve broşür bilgilerini döndürür.
-2. `aktuel_urun_ara(query, market?, sortBy?, timing?, limit?)`
-   Türkçe karakter uyumlu, yazım hatası toleranslı (fuzzy) ve eş anlamlı (`kettle → su ısıtıcı`, `airfryer → yağsız fritöz`) arama ile istenen ürünün bu hafta hangi markete kaç TL'den geldiğini listeler.
-3. `aktuel_kategori(kategori, market?, sortBy?, limit?)`
-   `elektronik`, `mutfak`, `kamp`, `ev_yasam`, `yapi_oto`, `oyuncak`, `giyim`, `gida` kategorilerindeki fırsatları karşılaştırır.
-4. `aktuel_takvim(market?, gun?, durum?)`
-   Salı–Cumartesi döngüsündeki aktif ve yaklaşan aktüel kampanya tarihlerini listeler.
-5. `aktuel_liste_tara(items, market?)`
-   Çoklu ihtiyaç listesini tek seferde 3 markette tarayıp en ucuz eşleşmeleri ve tahmini sepet toplamını hesaplar.
-6. `aktuel_brosurler(market?, forceRefresh?)`
-   Haftalık broşür sayfalarının yüksek çözünürlüklü görsel URL'lerini döndürür.
-7. `aktuel_piyasa_karsilastir(query, market?)`
-   Bulunan aktüel ürünün fiyatını Akakçe'deki canlı çevrimiçi piyasa fiyatıyla kıyaslar.
+## Hızlı kurulum
 
-## Web Konsolu & Broşür Görüntüleyici
-- **Canlı Katalog & Akakçe Kıyaslama:** Ürün arama sonuçlarında tek tıkla Akakçe online piyasa kıyaslaması ve **Broşürde Gör** modalı.
-- **Yakınlaştırılabilir Broşür Modalı (`POST /api/brochures/locate-products`):** Tıklanan ürünün orijinal katalog sayfasındaki konumunu talep üzerine (`gemini-4-hydrogen`) bounding box ile işaretler ve önbelleğe alır.
+Kurulum gerektirmeyen uzak MCP sunucusunun adresi:
 
-## Çalıştırma
-
-```bash
-npm install
-npm run dev        # Web konsolu + POST /mcp (port 3000)
-npm run mcp:stdio  # Claude Desktop / Cursor için stdio MCP sunucusu
+```text
+https://akakce-mcp.vercel.app/mcp
 ```
 
+Aşağıdaki adımlarda bu adresi kopyalayıp yapıştırmanız yeterli. Kimlik doğrulama sorulursa **kimlik doğrulama yok** seçeneğini seçin, Client ID ve Client Secret alanlarını boş bırakın.
+
+### Claude
+
+1. [claude.ai](https://claude.ai) adresinde **Customize → Connectors** bölümünü açın.
+2. **+ Add → Custom → Web** seçeneğini seçin.
+3. Ad olarak **Akakçe MCP** girin, yukarıdaki adresi yapıştırın ve **Continue** seçeneğine basın.
+4. Kimlik doğrulama ekranı açılırsa **No sign in** seçip bağlayıcıyı ekleyin.
+5. Sohbet kutusundaki **+ → Connectors** menüsünden **Akakçe MCP**'yi açın.
+
+Claude Free planında bir özel bağlayıcı eklenebilir. Ayrıntılar için [Claude özel bağlayıcı rehberine](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) bakın.
+
+### ChatGPT
+
+1. [chatgpt.com](https://chatgpt.com) adresinde **Plugins (Eklentiler) → + → Add custom MCP server** bölümünü açın.
+2. Ad olarak **Akakçe MCP**, bağlantı olarak yukarıdaki adresi girin. Kimlik doğrulama seçeneği varsa **No authentication** seçin.
+3. Uyarıyı inceleyip **Create as a plugin** ile devam edin. Araç listesinde `akakce_search` ve `akakce_get_product_offers` göründüğünü kontrol edin.
+4. Yeni bir sohbet açın, mesaj kutusuna **@** yazıp **Akakçe MCP**'yi seçin.
+
+Menü adları hesap planına ve çalışma alanı izinlerine göre değişebilir. Ayrıntılar için [ChatGPT özel MCP rehberine](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) bakın.
+
+### Gemini
+
+1. Bilgisayardan [gemini.google.com](https://gemini.google.com) adresine kişisel Google hesabınızla girin.
+2. **Ayarlar ve yardım → Bağlı Uygulamalar** bölümünü açın. Alternatif yol: kenar çubuğunda **Özelleştir → Bağlayıcılar → + Özel**.
+3. **Özel uygulamalar** altında **Özel uygulama ekle**'ye tıklayın.
+4. **MCP Sunucu URL'si** alanına yukarıdaki adresi yapıştırın. **Gelişmiş ayarlar** (Client ID / Secret) boş kalsın, **İleri**'ye tıklayın.
+5. Güvenlik uyarısındaki onay kutusunu işaretleyip **Bağlan**'a tıklayın. Görünen ad olarak **Akakçe MCP** verin.
+
+Özel uygulamalar yalnızca web üzerinden eklenir, eklendikten sonra mobil uygulamada da kullanılabilir. Özelliğin hangi hesaplarda açık olduğunu [Gemini özel uygulamalar yardım sayfasından](https://support.google.com/gemini/answer/17209137) kontrol edebilirsiniz.
+
+Gemini CLI kullanıyorsanız tek komut yeterli:
+
+```bash
+gemini mcp add --transport http akakce https://akakce-mcp.vercel.app/mcp
+```
+
+### İlk sorgu
+
+> Akakçe MCP'yi kullanarak RX 9060 XT 16 GB modellerini ara. En ucuz üç modeli fiyat, satıcı, stok ve Akakçe ürün bağlantısıyla listele.
+
+> Bu hafta BİM, A101 ve ŞOK aktüelinde airfryer var mı? En ucuzunu Akakçe'deki online fiyatla karşılaştır.
+
+`/mcp` adresi yapay zekâ istemcileri içindir. Tarayıcıda doğrudan açıldığında `405 Method Not Allowed` dönmesi normaldir.
+
+## MCP araçları
+
+### Akakçe.com
+
+| Araç | Açıklama |
+| --- | --- |
+| `akakce_search` | Akakçe canlı ürün araması: en düşük fiyat, satıcı sayısı, ürün linki. Popülerlik / en ucuz / en pahalı sıralama, sayfalama ve `fetchAll` ile tüm sayfaları tarama |
+| `akakce_get_product_offers` | Bir ürünün tüm mağaza teklifleri (Hepsiburada, Trendyol, Amazon, n11, İdefix, PttAVM vb.), kargo, stok, varyantlar ve teknik özellikler |
+| `akakce_get_price_history` | Akakçe fiyat geçmişi tablosu, kayıtlı en düşük ve en yüksek fiyat |
+| `akakce_autocomplete` | Akakçe anlık arama önerileri |
+| `akakce_compare_product_prices` | Aramadaki ilk N ürünün (en fazla 5) satıcı tekliflerini paralel karşılaştırır |
+
+### BİM, A101 ve ŞOK aktüel
+
+| Araç | Açıklama |
+| --- | --- |
+| `aktuel_bu_hafta` | Seçilen marketin (veya hepsinin) haftalık kataloğu, kampanya tarihleri ve broşür bilgileri |
+| `aktuel_urun_ara` | Türkçe karakter uyumlu, yazım hatası toleranslı ve eş anlamlı (`kettle → su ısıtıcı`) ürün araması |
+| `aktuel_kategori` | `elektronik`, `mutfak`, `kamp`, `ev_yasam`, `yapi_oto`, `oyuncak`, `giyim`, `gida` kategorilerinde karşılaştırma |
+| `aktuel_takvim` | Aktif ve yaklaşan kampanya takvimi |
+| `aktuel_liste_tara` | Alışveriş listesini (en fazla 50 ürün) üç markette tarayıp en ucuz sepeti hesaplar |
+| `aktuel_brosurler` | Haftalık broşür sayfalarının görsel adresleri |
+| `aktuel_piyasa_karsilastir` | Aktüel ürün fiyatını Akakçe'deki online piyasa fiyatıyla kıyaslar |
+
+Tüm parametreler [zod](https://zod.dev) ile doğrulanır. Geçersiz bir değerde araç dış sitelere istek atmadan alan bazlı hata listesi döndürür.
+
+---
+
+## Kendi bilgisayarınızda çalıştırma
+
+Uzak sunucu yerine projeyi kendi bilgisayarınızda veya sunucunuzda çalıştırabilirsiniz. Node.js 20 veya üzeri gerekir.
+
+```bash
+git clone https://github.com/sdt-cloud/akakce-mcp.git
+cd akakce-mcp
+npm install
+cp .env.example .env   # isteğe bağlı ayarlar
+```
+
+| Komut | Açıklama |
+| --- | --- |
+| `npm run mcp:stdio` | Claude Desktop, Cursor, Antigravity gibi masaüstü istemciler için stdio MCP sunucusu |
+| `npm run dev` | Web konsolu + `POST /mcp` (http://localhost:3000) |
+| `npm run build` ve `npm start` | Üretim modu: derlenmiş web konsolu ve MCP uç noktası |
+| `npm run lint` | TypeScript tür kontrolü |
+| `npm test` | Birim testleri |
+
+### Masaüstü istemciler (stdio)
+
+Claude Desktop (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`) veya Antigravity (`~/.gemini/antigravity/mcp_config.json`) yapılandırmasına ekleyin. Yolu kendi klasörünüzle değiştirin:
+
+```json
+{
+  "mcpServers": {
+    "akakce": {
+      "command": "npx",
+      "args": ["tsx", "/tam/yol/akakce-mcp/src/stdio.ts"]
+    }
+  }
+}
+```
+
+Windows'ta yol örneği: `"C:\\Users\\kullanici\\akakce-mcp\\src\\stdio.ts"`.
+
+Gemini CLI için:
+
+```bash
+gemini mcp add akakce npx tsx /tam/yol/akakce-mcp/src/stdio.ts
+```
+
+### HTTP ile deneme
+
+```bash
+npm run dev
+curl -X POST http://localhost:3000/mcp \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"akakce_search","arguments":{"query":"iphone 16","limit":5}}}'
+```
+
+### Vercel'e kendiniz dağıtma
+
+Repo, Vercel'e hazır bir sunucusuz uç nokta içerir (`api/mcp.ts`, `vercel.json`):
+
+```bash
+npm i -g vercel
+vercel --prod
+```
+
+Dağıtımdan sonra MCP adresiniz `https://<proje-adı>.vercel.app/mcp` olur.
+
+### Web konsolu
+
+`npm run dev` ile açılan konsolda canlı aktüel katalog, Akakçe kıyaslaması ve **Broşürde Gör** modalı bulunur. Broşürde ürün konumlandırma (`POST /api/brochures/locate-products`) Gemini kullanır ve `GEMINI_API_KEY` gerektirir.
+
+### Ortam değişkenleri
+
+| Değişken | Varsayılan | Açıklama |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | — | Broşürde ürün konumlandırma için gerekli |
+| `PORT` | `3000` | HTTP portu |
+| `TRUST_PROXY` | — | Ters vekil arkasında gerçek istemci IP'si için (ör. `1`) |
+| `BROSUR_RATE_LIMIT_PER_MIN` | `10` | Broşür uç noktası dakikalık istek sınırı |
+| `MCP_RATE_LIMIT_PER_MIN` | `60` | `/mcp` dakikalık istek sınırı |
+| `BROSUR_IZINLI_HOSTLAR` | — | Broşür görselleri için ek izinli alan adları (virgülle ayrılmış) |
+
+## Güvenlik
+
+- **Akakçe istekleri** yalnızca `https://akakce.com`, `www.akakce.com` ve `api6.akakce.com` adreslerine gider. Yönlendirmeler her adımda denetlenir.
+- **Broşür görselleri** yalnızca izinli market alan adlarından indirilir. İç ağ adreslerine çözülen alan adları hem doğrulama anında hem bağlantı anında (DNS sabitleme) reddedilir. Görseller en fazla 8 MB olabilir.
+- **Hız sınırı:** IP başına dakikada broşür uç noktası için 10, `/mcp` için 60 istek.
+- **Sınırlı önbellek:** Tüm önbellekler boyut sınırlı LRU yapısındadır, süresi dolan kayıtlar temizlenir.
+- **Ayrıştırıcı sağlığı:** Site yapısı değişip sonuç çıkmazsa uyarı yazılır ve `GET /api/health` yanıtında `parserWarnings` olarak görünür.
+
+## Proje yapısı
+
+```text
+api/mcp.ts                 Vercel sunucusuz MCP uç noktası
+server.ts                  Express: /mcp, /api/health, /api/brochures/locate-products
+src/stdio.ts               stdio MCP taşıma katmanı
+src/mcp/                   Araç tanımları, doğrulama, Akakçe ve market istemcileri
+src/server/                Broşür görsel analizi ve URL güvenliği
+src/utils/                 Arama, önbellek ve ayrıştırıcı sağlığı yardımcıları
+src/components/            React web konsolu
+tests/                     Birim testleri
+```
+
+## Lisans
+
+[MIT](LICENSE). Veriler ilgili sitelerin kamuya açık sayfalarından alınır. Lütfen hedef sitelerin kullanım koşullarına saygı gösterin ve sunucuyu makul istek hızlarında kullanın.

@@ -21,10 +21,9 @@ async function handleRequest(req: JsonRpcRequest) {
 
   try {
     if (req.method === 'initialize') {
-      const requestedVersion =
-        typeof req.params?.protocolVersion === 'string'
-          ? req.params.protocolVersion
-          : '2025-03-26';
+      const supported = ['2025-11-25', '2025-06-18', '2025-03-26'];
+      const requested = typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion : '';
+      const requestedVersion = supported.includes(requested) ? requested : supported[0];
 
       writeResponse({
         jsonrpc: '2.0',
@@ -36,7 +35,7 @@ async function handleRequest(req: JsonRpcRequest) {
             resources: { subscribe: false, listChanged: false },
           },
           serverInfo: {
-            name: 'aktuel-mcp',
+            name: 'akakce-mcp',
             version: '1.0.0',
           },
         },
@@ -104,7 +103,7 @@ async function handleRequest(req: JsonRpcRequest) {
       id,
       error: {
         code: -32000,
-        message: err instanceof Error ? err.message : 'Aktüel MCP stdio sunucu hatası',
+        message: err instanceof Error ? err.message : 'Akakçe MCP stdio sunucu hatası',
       },
     });
   }
@@ -153,4 +152,4 @@ process.stdin.on('close', () => {
   maybeExit();
 });
 
-console.error('Aktuel MCP stdio sunucusu dinliyor');
+console.error('Akakçe MCP stdio sunucusu dinliyor');

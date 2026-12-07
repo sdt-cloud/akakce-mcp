@@ -10,6 +10,8 @@ import type {
   AkakceSellerOffer,
   AkakceSortBy,
 } from './types.ts';
+import { BoundedCache } from '../utils/boundedCache.ts';
+import { checkParserOutput } from '../utils/parserHealth.ts';
 
 const AKAKCE_BASE = 'https://www.akakce.com';
 const AKAKCE_AC_URL = 'https://api6.akakce.com/autocomplete';
@@ -21,11 +23,54 @@ const BROWSER_HEADERS = {
   'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
 };
 
+const AKAKCE_HOSTS = new Set(['akakce.com', 'www.akakce.com', 'api6.akakce.com']);
+const AKAKCE_MAX_REDIRECTS = 4;
+
+/** Akakçe dışı adreslere (SSRF) istek atılmasını engeller; yönlendirmeleri de doğrular. */
+export function assertAkakceUrl(target: string | URL): URL {
+  let url: URL;
+  try {
+    url = new URL(target);
+  } catch {
+    throw new Error('Geçersiz Akakçe adresi.');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || !AKAKCE_HOSTS.has(url.hostname)) {
+    throw new Error('Yalnızca HTTPS Akakçe adresleri (akakce.com) destekleniyor.');
+  }
+  return url;
+}
+
+async function fetchAkakce(target: string, options: RequestInit): Promise<Response> {
+  let url = assertAkakceUrl(target);
+  for (let redirects = 0; redirects <= AKAKCE_MAX_REDIRECTS; redirects += 1) {
+    const response = await fetch(url, { ...options, redirect: 'manual' });
+    const location = response.headers.get('location');
+    if (![301, 302, 303, 307, 308].includes(response.status) || !location) {
+      // fetch'in otomatik takip ettiği durumlarla uyum için son URL'yi işaretle.
+      Object.defineProperty(response, 'url', { value: url.toString() });
+      return response;
+    }
+    await response.body?.cancel();
+    url = assertAkakceUrl(new URL(location, url));
+  }
+  throw new Error('Akakçe yönlendirme sınırına ulaşıldı.');
+}
+
 const CACHE_TTL_MS = 1000 * 60 * 5; // 5 minutes
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const SEARCH_CACHE = new Map<string, { expiresAt: number; data: AkakceSearchResponse }>();
-const DETAIL_CACHE = new Map<string, { expiresAt: number; data: AkakceProductDetails }>();
-const PRODUCT_URL_BY_ID = new Map<string, { title: string; akakceUrl: string; updatedAt: string }>();
+const byExpiresAt = (v: { expiresAt: number }) => v.expiresAt;
+const SEARCH_CACHE = new BoundedCache<string, { expiresAt: number; data: AkakceSearchResponse }>({
+  maxEntries: 500,
+  getExpiresAt: byExpiresAt,
+});
+const DETAIL_CACHE = new BoundedCache<string, { expiresAt: number; data: AkakceProductDetails }>({
+  maxEntries: 500,
+  getExpiresAt: byExpiresAt,
+});
+// Ürün ID → URL eşlemesi süresiz tutulur ama boyutu sınırlıdır.
+const PRODUCT_URL_BY_ID = new BoundedCache<string, { title: string; akakceUrl: string; updatedAt: string }>({
+  maxEntries: 5000,
+});
 
 function decodeHtml(raw: string): string {
   return raw
@@ -255,7 +300,10 @@ interface SinglePageResult {
   fetchedAt: string;
 }
 
-const PAGE_CACHE = new Map<string, { expiresAt: number; data: SinglePageResult }>();
+const PAGE_CACHE = new BoundedCache<string, { expiresAt: number; data: SinglePageResult }>({
+  maxEntries: 1000,
+  getExpiresAt: byExpiresAt,
+});
 
 function buildSearchPageUrl(options: {
   query: string;
@@ -278,7 +326,7 @@ function buildSearchPageUrl(options: {
 async function fetchHtmlWithRetry(targetUrl: string): Promise<{ finalUrl: string; html: string }> {
   let res: Response | null = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    res = await fetch(targetUrl, {
+    res = await fetchAkakce(targetUrl, {
       headers: BROWSER_HEADERS,
       signal: AbortSignal.timeout(12000),
     });
@@ -356,6 +404,7 @@ async function fetchSingleSearchPage(options: {
   }
 
   const products = parseSearchListHtml(html, query);
+  checkParserOutput('akakce-arama', html, products.length, finalUrl);
   const pager = parsePagerHtml(html, page);
   const data: SinglePageResult = {
     searchUrl: finalUrl,
@@ -766,7 +815,7 @@ export async function searchAkakce(options: {
 
 async function fetchAutocompleteRaw(q: string): Promise<AkakceAutocompleteGroup[]> {
   const url = `${AKAKCE_AC_URL}?q=${encodeURIComponent(q)}`;
-  const res = await fetch(url, {
+  const res = await fetchAkakce(url, {
     headers: {
       ...BROWSER_HEADERS,
       Accept: 'application/json',
@@ -848,7 +897,7 @@ async function resolveProductTargetUrl(productUrlOrId: string): Promise<string> 
     throw new Error('Akakçe ürün URL adresi veya ürün ID (productId) gerekli.');
   }
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    return trimmed;
+    return assertAkakceUrl(trimmed.replace(/^http:\/\//i, 'https://')).toString();
   }
   if (trimmed.startsWith('/')) {
     return resolveAkakceUrl(trimmed);
@@ -893,7 +942,7 @@ export async function getAkakceProductDetails(
     return { ...cached.data, fromCache: true };
   }
 
-  const res = await fetch(targetUrl, {
+  const res = await fetchAkakce(targetUrl, {
     headers: BROWSER_HEADERS,
     signal: AbortSignal.timeout(10000),
   });
