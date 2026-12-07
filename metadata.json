@@ -1,6 +1,6 @@
 {
-  "name": "PazarMCP",
-  "description": "Akakce and Cimri style Turkish price-comparison & marketing MCP server, live JSON-RPC playground, SKU normalizer, and TypeScript starter.",
+  "name": "aktuel-mcp",
+  "description": "BİM, A101 ve ŞOK haftalık aktüel ürün katalogları, broşürleri ve Akakçe piyasa karşılaştırması için Model Context Protocol (MCP) sunucusu. Akakçe ve marketlerle resmi bağı yoktur.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
