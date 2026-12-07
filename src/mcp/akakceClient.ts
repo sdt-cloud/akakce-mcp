@@ -10,6 +10,8 @@ import type {
   AkakceSellerOffer,
   AkakceSortBy,
 } from './types.ts';
+import { BoundedCache } from '../utils/boundedCache.ts';
+import { checkParserOutput } from '../utils/parserHealth.ts';
 
 const AKAKCE_BASE = 'https://www.akakce.com';
 const AKAKCE_AC_URL = 'https://api6.akakce.com/autocomplete';
@@ -23,9 +25,19 @@ const BROWSER_HEADERS = {
 
 const CACHE_TTL_MS = 1000 * 60 * 5; // 5 minutes
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const SEARCH_CACHE = new Map<string, { expiresAt: number; data: AkakceSearchResponse }>();
-const DETAIL_CACHE = new Map<string, { expiresAt: number; data: AkakceProductDetails }>();
-const PRODUCT_URL_BY_ID = new Map<string, { title: string; akakceUrl: string; updatedAt: string }>();
+const byExpiresAt = (v: { expiresAt: number }) => v.expiresAt;
+const SEARCH_CACHE = new BoundedCache<string, { expiresAt: number; data: AkakceSearchResponse }>({
+  maxEntries: 500,
+  getExpiresAt: byExpiresAt,
+});
+const DETAIL_CACHE = new BoundedCache<string, { expiresAt: number; data: AkakceProductDetails }>({
+  maxEntries: 500,
+  getExpiresAt: byExpiresAt,
+});
+// Ürün ID → URL eşlemesi süresiz tutulur ama boyutu sınırlıdır.
+const PRODUCT_URL_BY_ID = new BoundedCache<string, { title: string; akakceUrl: string; updatedAt: string }>({
+  maxEntries: 5000,
+});
 
 function decodeHtml(raw: string): string {
   return raw
@@ -255,7 +267,10 @@ interface SinglePageResult {
   fetchedAt: string;
 }
 
-const PAGE_CACHE = new Map<string, { expiresAt: number; data: SinglePageResult }>();
+const PAGE_CACHE = new BoundedCache<string, { expiresAt: number; data: SinglePageResult }>({
+  maxEntries: 1000,
+  getExpiresAt: byExpiresAt,
+});
 
 function buildSearchPageUrl(options: {
   query: string;
@@ -356,6 +371,7 @@ async function fetchSingleSearchPage(options: {
   }
 
   const products = parseSearchListHtml(html, query);
+  checkParserOutput('akakce-arama', html, products.length, finalUrl);
   const pager = parsePagerHtml(html, page);
   const data: SinglePageResult = {
     searchUrl: finalUrl,
