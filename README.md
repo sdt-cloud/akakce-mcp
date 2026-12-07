@@ -152,6 +152,8 @@ vercel --prod
 
 Dağıtımdan sonra MCP adresiniz `https://<proje-adı>.vercel.app/mcp` olur.
 
+Resmi sunucu (`akakce-mcp.vercel.app`) Vercel'in GitHub entegrasyonuyla `main` dalına bağlıdır: `main`'e yapılan her push otomatik olarak üretime dağıtılır, pull request'ler için önizleme dağıtımı oluşturulur.
+
 ### Web konsolu
 
 `npm run dev` ile açılan konsolda canlı aktüel katalog, Akakçe kıyaslaması ve **Broşürde Gör** modalı bulunur. Broşürde ürün konumlandırma (`POST /api/brochures/locate-products`) Gemini kullanır ve `GEMINI_API_KEY` gerektirir.
