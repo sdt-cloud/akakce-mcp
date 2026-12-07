@@ -867,6 +867,12 @@ export async function getMarketCatalog(
             ? await fetchA101Catalog()
             : await fetchSokCatalog();
 
+      if (snapshot.products.length === 0) {
+        console.warn(
+          `[parser-uyari] ${market}: aktüel kataloğundan 0 ürün çıkarıldı. Kaynak sitenin HTML yapısı değişmiş olabilir.`,
+        );
+      }
+
       MARKET_CACHE.set(market, {
         expiresAt: Date.now() + CACHE_TTL_MS,
         data: snapshot,
