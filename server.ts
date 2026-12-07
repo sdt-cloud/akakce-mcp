@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { getAkakceCacheSummary } from './src/mcp/akakceClient.ts';
 import { getAktuelCacheSummary } from './src/mcp/aktuelClient.ts';
 import {
   executeMcpTool,
@@ -25,6 +26,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const SERVER_STARTED_AT = Date.now();
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const MAX_BROCHURE_PAGES = 40;
 const MAX_CANDIDATES = 300;
 
@@ -100,12 +102,13 @@ async function startServer() {
     const cache = getAktuelCacheSummary();
     res.json({
       status: 'ok',
-      service: 'Aktuel-MCP',
-      targetSite: 'bim.com.tr · a101 · sokmarket.com.tr',
+      service: 'Akakce-MCP',
+      targetSite: 'akakce.com · bim.com.tr · a101 · sokmarket.com.tr',
       protocolVersion: '2025-03-26',
       toolsRegistered: listMcpTools().length,
       resourcesRegistered: listMcpResources().length,
       marketsCache: cache.markets,
+      akakceCache: getAkakceCacheSummary(),
       parserWarnings: getRecentParserWarnings(),
       uptimeSeconds: Math.floor((Date.now() - SERVER_STARTED_AT) / 1000),
       checkedAt: new Date().toISOString(),
@@ -160,9 +163,9 @@ async function startServer() {
 
   app.get('/mcp', (_req, res) => {
     res.json({
-      name: 'aktuel-mcp',
+      name: 'akakce-mcp',
       version: '1.0.0',
-      targetSite: 'bim.com.tr · a101 · sokmarket.com.tr',
+      targetSite: 'akakce.com · bim.com.tr · a101 · sokmarket.com.tr',
       protocol: 'Model Context Protocol (JSON-RPC 2.0 over HTTP)',
       endpoint: '/mcp',
       capabilities: {
@@ -194,17 +197,18 @@ async function startServer() {
 
     try {
       if (body.method === 'initialize') {
+        const requested = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
         res.json({
           jsonrpc: '2.0',
           id,
           result: {
-            protocolVersion: '2025-03-26',
+            protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0],
             capabilities: {
               tools: { listChanged: false },
               resources: { subscribe: false, listChanged: false },
             },
             serverInfo: {
-              name: 'aktuel-mcp',
+              name: 'akakce-mcp',
               version: '1.0.0',
             },
           },
@@ -326,11 +330,11 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Aktuel-MCP server listening on http://localhost:${PORT}`);
+    console.log(`Akakce-MCP server listening on http://localhost:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Aktuel-MCP server:', err);
+  console.error('Failed to start Akakce-MCP server:', err);
   process.exit(1);
 });

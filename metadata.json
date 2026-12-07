@@ -1,6 +1,8 @@
 {
-  "name": "aktuel-mcp",
-  "description": "BİM, A101 ve ŞOK haftalık aktüel ürün katalogları, broşürleri ve Akakçe piyasa karşılaştırması için Model Context Protocol (MCP) sunucusu. Akakçe ve marketlerle resmi bağı yoktur.",
+  "name": "akakce-mcp",
+  "description": "Akakçe.com canlı ürün araması, satıcı fiyat karşılaştırması ve fiyat geçmişi; BİM, A101 ve ŞOK haftalık aktüel katalogları için Model Context Protocol (MCP) sunucusu. Akakçe ve marketlerle resmi bağı yoktur.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

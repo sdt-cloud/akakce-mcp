@@ -1,6 +1,6 @@
 {
-  "name": "aktuel-mcp",
-  "description": "BİM, A101 ve Şok haftalık aktüel ürün katalogları, broşürleri ve piyasa karşılaştırması için Model Context Protocol (MCP) sunucusu.",
+  "name": "akakce-mcp",
+  "description": "Resmi olmayan Akakçe MCP sunucusu: Akakçe.com canlı ürün araması, satıcı teklifleri ve fiyat geçmişi; BİM, A101 ve ŞOK aktüel katalogları.",
   "private": true,
   "version": "1.0.0",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "tsx": "^4.23.15",
+    "undici": "^7.30.5",
     "vite": "^8.3.0",
     "zod": "^4.6.7"
   },

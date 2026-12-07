@@ -8,23 +8,61 @@ import {
   searchAktuelProducts,
 } from './aktuelClient.ts';
 import { z } from 'zod';
+import {
+  autocompleteAkakce,
+  getAkakceCacheSummary,
+  getAkakceProductDetails,
+  searchAkakce,
+} from './akakceClient.ts';
+import { AKAKCE_MCP_RESOURCES, AKAKCE_MCP_TOOLS } from './akakceDefinitions.ts';
 import { AKTUEL_MCP_RESOURCES, AKTUEL_MCP_TOOLS } from './definitions.ts';
 import type {
   McpResourceDefinition,
   McpToolDefinition,
 } from './types.ts';
 
-export { AKTUEL_MCP_RESOURCES, AKTUEL_MCP_TOOLS };
+export { AKAKCE_MCP_RESOURCES, AKAKCE_MCP_TOOLS, AKTUEL_MCP_RESOURCES, AKTUEL_MCP_TOOLS };
+
+const ALL_TOOLS: McpToolDefinition[] = [...AKAKCE_MCP_TOOLS, ...AKTUEL_MCP_TOOLS];
+const ALL_RESOURCES: McpResourceDefinition[] = [...AKAKCE_MCP_RESOURCES, ...AKTUEL_MCP_RESOURCES];
 
 export function listMcpTools(): McpToolDefinition[] {
-  return AKTUEL_MCP_TOOLS;
+  return ALL_TOOLS;
 }
 
 export function listMcpResources(): McpResourceDefinition[] {
-  return AKTUEL_MCP_RESOURCES;
+  return ALL_RESOURCES;
 }
 
 export async function readMcpResource(uri: string) {
+  if (uri === 'mcp://akakce/server/info') {
+    return {
+      contents: [
+        {
+          uri,
+          mimeType: 'application/json',
+          text: JSON.stringify(
+            {
+              service: 'Akakce-MCP',
+              targetDomain: 'https://www.akakce.com',
+              autocompleteEndpoint: 'https://api6.akakce.com/autocomplete',
+              cacheTtlSeconds: 300,
+              tools: AKAKCE_MCP_TOOLS.map((t) => t.name),
+            },
+            null,
+            2,
+          ),
+        },
+      ],
+    };
+  }
+
+  if (uri === 'mcp://akakce/cache/recent') {
+    return {
+      contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(getAkakceCacheSummary(), null, 2) }],
+    };
+  }
+
   if (uri === 'mcp://aktuel/server/info') {
     return {
       contents: [
@@ -111,7 +149,27 @@ const looseBool = z.preprocess(
 const intIn = (min: number, max: number) => z.coerce.number().int().transform((n) => Math.min(max, Math.max(min, n)));
 const market = z.enum(MARKETS).default('hepsi');
 
+const akakceSort = z.enum(['popularity', 'lowest_price', 'highest_price']).default('popularity');
+const productRef = z.string().trim().min(1, 'productUrlOrId boş olamaz.').max(500);
+
 const TOOL_SCHEMAS = {
+  akakce_search: z.object({
+    query: z.string().trim().min(1, 'query boş olamaz.').max(200),
+    sortBy: akakceSort,
+    page: intIn(1, 1000).default(1),
+    limit: intIn(1, 2500).default(50),
+    fetchAll: looseBool.default(false),
+    startAkakcePage: intIn(1, 1000).default(1),
+    forceRefresh: looseBool.default(false),
+  }),
+  akakce_get_product_offers: z.object({ productUrlOrId: productRef, forceRefresh: looseBool.default(false) }),
+  akakce_get_price_history: z.object({ productUrlOrId: productRef, forceRefresh: looseBool.default(false) }),
+  akakce_autocomplete: z.object({ query: z.string().trim().max(200).default('') }),
+  akakce_compare_product_prices: z.object({
+    query: z.string().trim().min(1, 'query boş olamaz.').max(200),
+    topProducts: intIn(1, 5).default(3),
+    sortBy: akakceSort,
+  }),
   aktuel_bu_hafta: z.object({
     market,
     onlyActiveOrUpcoming: looseBool.default(true),
@@ -199,6 +257,88 @@ export async function executeMcpTool(
 }> {
   try {
     switch (toolName) {
+      case 'akakce_search': {
+        const a = parseToolArgs(toolName, args);
+        return ok(toolName, await searchAkakce(a));
+      }
+      case 'akakce_get_product_offers': {
+        const { productUrlOrId, forceRefresh } = parseToolArgs(toolName, args);
+        const d = await getAkakceProductDetails(productUrlOrId, { forceRefresh });
+        return ok(toolName, {
+          productId: d.productId,
+          title: d.title,
+          category: d.category,
+          akakceUrl: d.akakceUrl,
+          imageUrl: d.imageUrl,
+          lowestPriceTry: d.lowestPriceTry,
+          highestListedPriceTry: d.highestListedPriceTry,
+          offerCount: d.offerCount,
+          ratingValue: d.ratingValue,
+          ratingCount: d.ratingCount,
+          fromCache: d.fromCache,
+          fetchedAt: d.fetchedAt,
+          offers: d.offers,
+          specs: d.specs,
+          variants: d.variants,
+          similarProducts: d.similarProducts,
+        });
+      }
+      case 'akakce_get_price_history': {
+        const { productUrlOrId, forceRefresh } = parseToolArgs(toolName, args);
+        const d = await getAkakceProductDetails(productUrlOrId, { forceRefresh });
+        const prices = d.priceHistory.map((r) => r.lowestPriceTry);
+        return ok(toolName, {
+          productId: d.productId,
+          title: d.title,
+          akakceUrl: d.akakceUrl,
+          currentLowestTry: d.lowestPriceTry,
+          minRecordedTry: prices.length > 0 ? Math.min(...prices) : d.lowestPriceTry,
+          maxRecordedTry: prices.length > 0 ? Math.max(...prices) : d.lowestPriceTry,
+          historyCount: d.priceHistory.length,
+          fromCache: d.fromCache,
+          fetchedAt: d.fetchedAt,
+          priceHistory: d.priceHistory,
+        });
+      }
+      case 'akakce_autocomplete': {
+        const { query } = parseToolArgs(toolName, args);
+        return ok(toolName, await autocompleteAkakce(query));
+      }
+      case 'akakce_compare_product_prices': {
+        const { query, topProducts, sortBy } = parseToolArgs(toolName, args);
+        const search = await searchAkakce({ query, sortBy, limit: Math.max(12, topProducts * 3) });
+        const comparable = search.products.filter((p) => p.hasDetailPage).slice(0, topProducts);
+        const items = await Promise.all(
+          comparable.map(async (prod) => {
+            try {
+              const detail = await getAkakceProductDetails(prod.akakceUrl);
+              return {
+                productId: prod.productId,
+                title: detail.title || prod.title,
+                akakceUrl: prod.akakceUrl,
+                imageUrl: prod.imageUrl,
+                lowestPriceTry: detail.lowestPriceTry || prod.lowestPriceTry,
+                offerCount: detail.offerCount || prod.offerCount,
+                cheapestOffer: detail.offers[0] ?? null,
+                topOffers: detail.offers.slice(0, 5),
+              };
+            } catch (err) {
+              return {
+                productId: prod.productId,
+                title: prod.title,
+                akakceUrl: prod.akakceUrl,
+                imageUrl: prod.imageUrl,
+                lowestPriceTry: prod.lowestPriceTry,
+                offerCount: prod.offerCount,
+                cheapestOffer: null,
+                topOffers: [],
+                error: err instanceof Error ? err.message : 'Detay alınamadı',
+              };
+            }
+          }),
+        );
+        return ok(toolName, { query, searchUrl: search.searchUrl, comparedCount: items.length, items });
+      }
       case 'aktuel_bu_hafta': {
         const a = parseToolArgs(toolName, args);
         return ok(toolName, await getWeeklyCatalogSummary(a));

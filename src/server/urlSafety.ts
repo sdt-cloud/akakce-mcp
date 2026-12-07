@@ -1,5 +1,7 @@
+import dns from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import net from 'node:net';
+import { Agent, fetch as undiciFetch } from 'undici';
 
 /**
  * Broşür görsellerinin indirilebileceği alan adları. Alt alan adları da kabul
@@ -120,6 +122,28 @@ export async function assertSafeImageUrl(rawUrl: string, resolver: Resolver = de
 }
 
 /**
+ * DNS rebinding'e karşı: bağlantı anında çözülen IP adresleri de denetlenir.
+ * Böylece doğrulama ile bağlantı arasında DNS yanıtı değişse bile iç ağa
+ * bağlanılmaz (TOCTOU koruması).
+ */
+const pinnedAgent = new Agent({
+  connect: {
+    lookup(hostname, options, callback) {
+      dns.lookup(hostname, { ...options, all: true, verbatim: true }, (err, addresses) => {
+        if (err) return callback(err, [] as never);
+        const list = addresses as dns.LookupAddress[];
+        const bad = list.find((a) => isPrivateAddress(a.address));
+        if (bad || list.length === 0) {
+          return callback(new UnsafeUrlError(`Bağlantı iç ağ adresine yönlendi: ${hostname}`), [] as never);
+        }
+        if ((options as { all?: boolean }).all) return callback(null, list as never);
+        return callback(null, list[0].address, list[0].family);
+      });
+    },
+  },
+});
+
+/**
  * Yönlendirmeleri her adımda yeniden doğrulayarak ve boyut sınırı uygulayarak
  * güvenli biçimde görsel indirir.
  */
@@ -133,7 +157,7 @@ export async function safeFetchImage(
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     await assertSafeImageUrl(current);
-    const res = await fetch(current, { headers: init.headers, signal, redirect: 'manual' });
+    const res = await undiciFetch(current, { headers: init.headers, signal, redirect: 'manual', dispatcher: pinnedAgent });
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
