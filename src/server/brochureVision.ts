@@ -1,4 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { BoundedCache } from '../utils/boundedCache.ts';
+import { ImageTooLargeError, UnsafeUrlError, safeFetchImage } from './urlSafety.ts';
 import type { BrochureDetectedItem, BrochureLocateResponse } from '../mcp/types.ts';
 
 export interface BrochureCandidateProduct {
@@ -7,15 +9,18 @@ export interface BrochureCandidateProduct {
   priceFormatted?: string;
 }
 
+export type BrochureVisionErrorCode =
+  | 'MISSING_API_KEY'
+  | 'IMAGE_FETCH_FAILED'
+  | 'IMAGE_TOO_LARGE'
+  | 'UNSAFE_URL'
+  | 'GEMINI_API_ERROR';
+
 export class BrochureVisionError extends Error {
   statusCode: number;
-  code: 'MISSING_API_KEY' | 'IMAGE_FETCH_FAILED' | 'GEMINI_API_ERROR';
+  code: BrochureVisionErrorCode;
 
-  constructor(
-    message: string,
-    statusCode: number,
-    code: 'MISSING_API_KEY' | 'IMAGE_FETCH_FAILED' | 'GEMINI_API_ERROR',
-  ) {
+  constructor(message: string, statusCode: number, code: BrochureVisionErrorCode) {
     super(message);
     this.name = 'BrochureVisionError';
     this.statusCode = statusCode;
@@ -29,7 +34,10 @@ interface CachedPageVision {
 }
 
 const VISION_CACHE_TTL_MS = 60 * 60 * 1000;
-const PAGE_VISION_CACHE = new Map<string, CachedPageVision>();
+const PAGE_VISION_CACHE = new BoundedCache<string, CachedPageVision>({
+  maxEntries: 300,
+  getExpiresAt: (v) => v.expiresAt,
+});
 const IN_FLIGHT_VISION = new Map<string, Promise<BrochureDetectedItem[]>>();
 
 const IMAGE_FETCH_HEADERS = {
@@ -144,41 +152,39 @@ function matchTargetProduct(
 }
 
 async function fetchImageAsBase64(imageUrl: string): Promise<{ mimeType: string; data: string }> {
-  let res: Response;
+  let fetched: Awaited<ReturnType<typeof safeFetchImage>>;
   try {
-    res = await fetch(imageUrl, {
-      headers: IMAGE_FETCH_HEADERS,
-      signal: AbortSignal.timeout(12000),
-    });
+    fetched = await safeFetchImage(imageUrl, { headers: IMAGE_FETCH_HEADERS, timeoutMs: 12000 });
   } catch (err) {
+    if (err instanceof UnsafeUrlError) {
+      throw new BrochureVisionError(`Broşür görseli reddedildi: ${err.message}`, 400, 'UNSAFE_URL');
+    }
+    if (err instanceof ImageTooLargeError) {
+      throw new BrochureVisionError(err.message, 413, 'IMAGE_TOO_LARGE');
+    }
+    const status = (err as { status?: number }).status;
     throw new BrochureVisionError(
-      `Broşür görseli indirilemedi: ${err instanceof Error ? err.message : 'Bağlantı hatası'}`,
+      status
+        ? `Broşür görseli HTTP ${status} döndürdü.`
+        : `Broşür görseli indirilemedi: ${err instanceof Error ? err.message : 'Bağlantı hatası'}`,
       502,
       'IMAGE_FETCH_FAILED',
     );
   }
 
-  if (!res.ok) {
-    throw new BrochureVisionError(
-      `Broşür görseli HTTP ${res.status} döndürdü.`,
-      502,
-      'IMAGE_FETCH_FAILED',
-    );
-  }
-
-  const rawType = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+  const rawType = fetched.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  const lowerUrl = fetched.finalUrl.toLowerCase();
   const mimeType = rawType.startsWith('image/')
     ? rawType
-    : imageUrl.toLowerCase().endsWith('.png')
+    : lowerUrl.endsWith('.png')
       ? 'image/png'
-      : imageUrl.toLowerCase().endsWith('.webp')
+      : lowerUrl.endsWith('.webp')
         ? 'image/webp'
         : 'image/jpeg';
 
-  const buffer = await res.arrayBuffer();
   return {
     mimeType,
-    data: Buffer.from(buffer).toString('base64'),
+    data: fetched.buffer.toString('base64'),
   };
 }
 
