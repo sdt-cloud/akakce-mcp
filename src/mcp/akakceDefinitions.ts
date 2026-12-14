@@ -5,7 +5,7 @@ export const AKAKCE_MCP_TOOLS: McpToolDefinition[] = [
     name: 'akakce_search',
     title: 'Akakçe Canlı Ürün Arama',
     description:
-      'Akakçe.com arama sayfasını (/arama/?q=...) canlı olarak sorgular; eşleşen ürünleri, arama sayfasında görünen (stok doğrulaması yapılmamış) fiyatları, satıcı sayılarını ve Akakçe ürün linklerini döndürür.',
+      'Akakçe’de istenen ürünü arar. Açıkça istenmeyen OEM paketleri, sistemleri ve aksesuarları eler. Eşleşen ürünleri, arama sayfasında görünen (stok doğrulaması yapılmamış) fiyatları, satıcı sayılarını ve Akakçe ürün linklerini döndürür.',
     inputSchema: {
       type: 'object',
       properties: {

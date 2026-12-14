@@ -20,6 +20,7 @@ export interface AkakceSearchProduct {
 export interface AkakceSearchResponse {
   warnings: AkakceWarningCode[];
   priceSource: 'search';
+  excludedCount: number;
   query: string;
   normalizedQuery?: string;
   appliedSynonyms?: string[];
@@ -105,6 +106,7 @@ export interface AkakceProductDetails {
   marketPrices: MarketPrice[];
   lowestMarketPriceTry: number | null;
   reportedOfferCount: number | null;
+  excludedOfferCount: number;
   warnings: AkakceWarningCode[];
   expansionError?: AkakceErrorCode;
   offerCount: number;

@@ -269,7 +269,7 @@ function selectOffers(d: AkakceProductDetails, seller?: string) {
     lowestMarketPriceTry: marketPrices[0]?.priceTry ?? null,
     cheapestOffer: offers[0] ?? null,
     offerCount: offers.length, fetchedOfferCount: d.offerCount,
-    reportedOfferCount: d.reportedOfferCount,
+    reportedOfferCount: d.reportedOfferCount, excludedOfferCount: d.excludedOfferCount,
     expansionError: d.expansionError, warnings,
   };
 }
@@ -371,7 +371,7 @@ export async function executeMcpTool(
             }
           }),
         );
-        return ok(toolName, { query, seller, warnings: search.warnings, searchUrl: search.searchUrl, comparedCount: items.length, items });
+        return ok(toolName, { query, seller, excludedCount: search.excludedCount, warnings: search.warnings, searchUrl: search.searchUrl, comparedCount: items.length, items });
       }
       case 'aktuel_bu_hafta': {
         const a = parseToolArgs(toolName, args);

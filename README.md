@@ -171,6 +171,10 @@ Resmi sunucu (`akakce-mcp.vercel.app`) Vercel'in GitHub entegrasyonuyla `main` d
 
 ## Teklif kapsamı ve hata kodları
 
+Arama ve karşılaştırma, başlıktaki ürün türünü, modelini ve varsa kapasiteyi kontrol eder. Tekil ürün aramalarında OEM paketleri, hazır sistemleri ve tanınan aksesuarları sayfalama öncesi eler. Örneğin RX9060XT araması 8 GB ve 16 GB kartları kapsar. RX 9060 XT 16 GB aramasında 8 GB sürümler elenir. Aksesuar veya hazır sistem istiyorsanız sorguda adını yazın.
+
+Aramada `excludedCount`, ayrıntıda `excludedOfferCount` elenen kayıt sayısını gösterir. Filtre, ürün başlığına ve mevcutsa kategoriye dayanır. Eksik veya hatalı ilan başlıkları yanlış eşleşmeye yol açabilir.
+
 Arama fiyatı Akakçe arama kartına aittir. Satın alma karşılaştırmasında ürün ayrıntısını da kontrol edin.
 
 - `akakce_get_product_offers` ilk sayfa ile Akakçe'nin ek tekliflerini teklif kimliğine göre birleştirir. Ürün başına en fazla iki ek liste isteği yapar. İkinci istekte eksik pazaryerlerine toplu filtre uygular.

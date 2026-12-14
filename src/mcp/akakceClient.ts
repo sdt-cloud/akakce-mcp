@@ -1,3 +1,4 @@
+import { createProductMatcher } from './productMatch.ts';
 import { AkakceError, upstreamError } from './akakceErrors.ts';
 import { collectOffers } from './offerCoverage.ts';
 import { expandSearchVariants, normalizeTr } from '../utils/aktuelSearch.ts';
@@ -480,7 +481,8 @@ function prepareAkakceQuery(rawQuery: string): {
   synonymFallbacks: string[];
   displaySynonyms: string[];
 } {
-  let cleaned = rawQuery.trim().replace(/\s+/g, ' ');
+  let cleaned = rawQuery.trim().replace(/\s+/g, ' ')
+    .replace(/\b(rx|rtx|gtx)\s*(\d{3,4})\s*(xtx|xt|gre|ti|super)\b/gi, '$1 $2 $3');
   for (const [re, rep] of AKAKCE_CANONICAL_PHRASES) {
     cleaned = cleaned.replace(re, rep);
   }
@@ -538,23 +540,6 @@ async function resolveCategoryFallbackUrl(query: string): Promise<string | null>
   return null;
 }
 
-// Match distinctive SKUs without treating ordinary capacities as model numbers.
-function modelToken(query: string) {
-  return normalizeTr(query).split(/\s+/).find(t =>
-    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(t) && /[a-z]/.test(t) && /\d/.test(t) &&
-    (t.length >= 8 && t.includes('-') || t.length >= 7 && /[a-z]\d+[a-z]+\d+[a-z]/.test(t)));
-}
-
-function matchesModel(title: string, token: string) {
-  const parts = normalizeTr(title).split(/[^a-z0-9]+/);
-  const needle = token.replace(/-/g, '');
-  return parts.some((_, i) => {
-    let candidate = '';
-    for (let j = i; j < parts.length && candidate.length < needle.length; j++) candidate += parts[j];
-    return candidate === needle;
-  });
-}
-
 const MAX_AKAKCE_CRAWL_PAGES = 60;
 const CHUNK_PAGES_LIMIT = 16;
 const PARALLEL_BATCH_SIZE = 3;
@@ -575,7 +560,7 @@ export async function searchAkakce(options: {
 
   const prep = prepareAkakceQuery(rawQuery);
   let query = prep.effectiveQuery;
-  const sku = modelToken(query);
+  const { matches, hasModel } = createProductMatcher(query);
   const appliedSynonyms = new Set<string>(prep.displaySynonyms);
 
   const sortBy: AkakceSortBy = options.sortBy ?? 'popularity';
@@ -602,7 +587,7 @@ export async function searchAkakce(options: {
       forceRefresh: options.forceRefresh && startAkPage === 1,
     });
   } catch (primaryErr) {
-    if (sku || primaryErr instanceof AkakceError) throw primaryErr;
+    if (hasModel || primaryErr instanceof AkakceError) throw primaryErr;
     // Only fall back for ordinary text queries.
     const catUrl = await resolveCategoryFallbackUrl(query);
     if (catUrl) {
@@ -636,7 +621,7 @@ export async function searchAkakce(options: {
   }
 
   // If primary search returned 0 products, try autocomplete category URL or synonym fallback
-  if (!sku && page1Meta.products.length === 0) {
+  if (!hasModel && page1Meta.products.length === 0) {
     const catUrl = await resolveCategoryFallbackUrl(query);
     if (catUrl) {
       const targetCatUrl = sortBy === 'popularity' ? catUrl : buildCategoryPageUrl(catUrl, 1, sortBy);
@@ -656,7 +641,7 @@ export async function searchAkakce(options: {
     }
   }
 
-  if (!sku && page1Meta.products.length === 0 && prep.synonymFallbacks.length > 0) {
+  if (!hasModel && page1Meta.products.length === 0 && prep.synonymFallbacks.length > 0) {
     for (const syn of prep.synonymFallbacks.slice(0, 3)) {
       await sleep(300);
       try {
@@ -687,14 +672,15 @@ export async function searchAkakce(options: {
   const startOffset = fetchAll ? 0 : (uiPage - 1) * limit;
   const endOffset = fetchAll ? 2500 : startOffset + limit;
 
-  const combined: AkakceSearchProduct[] =
+  const initialProducts: AkakceSearchProduct[] =
     entryPage.pager.currentPage === startAkPage ? [...entryPage.products] : [];
-  const seenIds = new Set(combined.map((p) => p.productId));
+  const seenIds = new Set(initialProducts.map((p) => p.productId));
+  const matched = initialProducts.filter(p => matches(p.title, p.akakceUrl));
   let knownTotalAkPages = Math.max(page1Meta.pager.totalPages, entryPage.pager.totalPages);
-  let lastValidAkPage = combined.length > 0 ? startAkPage : startAkPage - 1;
-  let lastValidHasNext = combined.length > 0 && entryPage.pager.hasNextPage;
+  let lastValidAkPage = initialProducts.length > 0 ? startAkPage : startAkPage - 1;
+  let lastValidHasNext = initialProducts.length > 0 && entryPage.pager.hasNextPage;
   let lastNextUrl = entryPage.pager.nextPageUrl;
-  let pagesFetched = combined.length > 0 ? 1 : 0;
+  let pagesFetched = initialProducts.length > 0 ? 1 : 0;
   let allFromCache = entryPage.fromCache;
   let rateLimited = false;
   let partialSearch = false;
@@ -711,7 +697,7 @@ export async function searchAkakce(options: {
   while (
     lastValidHasNext &&
     nextBatchStart <= Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages) &&
-    (fetchAll ? nextBatchStart <= maxPageForThisRun : combined.length <= endOffset)
+    (fetchAll ? nextBatchStart <= maxPageForThisRun : matched.length <= endOffset)
   ) {
     const dynamicLimit = fetchAll
       ? Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages, startAkPage + CHUNK_PAGES_LIMIT - 1)
@@ -779,7 +765,7 @@ export async function searchAkakce(options: {
       for (const item of pageRes.products) {
         if (!seenIds.has(item.productId)) {
           seenIds.add(item.productId);
-          combined.push(item);
+          if (matches(item.title, item.akakceUrl)) matched.push(item);
           addedOnPage += 1;
         }
       }
@@ -797,9 +783,6 @@ export async function searchAkakce(options: {
     }
   }
 
-  const accessory = /\b(?:ekran koruyucu|kilif|koruyucu cam)\b/;
-  const matched = sku ? combined.filter(p => matchesModel(p.title, sku) &&
-    (accessory.test(normalizeTr(query)) || !accessory.test(normalizeTr(p.title)))) : combined;
   const sliced = fetchAll ? matched : matched.slice(startOffset, endOffset);
   const hasMoreAfterChunk =
     fetchAll && lastValidHasNext && lastValidAkPage < Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages);
@@ -811,8 +794,9 @@ export async function searchAkakce(options: {
   const totalUiPages = fetchAll ? 1 : Math.max(uiPage, Math.ceil(approxTotalItems / limit));
 
   const fullData: AkakceSearchResponse = {
-    warnings: partialSearch ? ['PARTIAL_SEARCH'] : sku && !matched.length ? ['MODEL_NOT_FOUND'] : [],
+    warnings: partialSearch ? ['PARTIAL_SEARCH'] : hasModel && !matched.length ? ['MODEL_NOT_FOUND'] : [],
     priceSource: 'search',
+    excludedCount: seenIds.size - matched.length,
     query: rawQuery,
     ...(prep.normalizedQuery || query !== rawQuery ? { normalizedQuery: query } : {}),
     ...(appliedSynonyms.size > 0 ? { appliedSynonyms: [...appliedSynonyms] } : {}),
@@ -1189,7 +1173,16 @@ export async function getAkakceProductDetails(
     if (ogImg) imageUrl = resolveAkakceUrl(ogImg);
   }
 
-  const prices = offers.map((o) => o.priceTry).filter((p) => p > 0);
+  // Seller titles can be bundled systems even under a standalone component page.
+  const matcher = createProductMatcher(title);
+  const relevant = offers.filter(o => matcher.matches(o.sellerTitle, '', true));
+  if (relevant.length !== offers.length) {
+    coverage.excludedOfferCount = offers.length - relevant.length;
+    coverage.offers = relevant;
+    relevant.forEach((o, i) => { o.rank = i + 1; o.isCheapest = i === 0; });
+    if (!relevant.length) coverage.warnings.push(coverage.marketPrices.length ? 'MARKET_PRICE_ONLY' : 'NO_OFFERS');
+  }
+  const prices = relevant.map((o) => o.priceTry).filter((p) => p > 0);
   const lowestPriceTry = prices.length > 0 ? Math.min(...prices) : null;
   const highestListedPriceTry = prices.length > 0 ? Math.max(...prices) : null;
 
@@ -1210,7 +1203,7 @@ export async function getAkakceProductDetails(
     imageUrl,
     lowestPriceTry,
     highestListedPriceTry,
-    offerCount: offers.length,
+    offerCount: relevant.length,
     ratingValue,
     ratingCount,
     fromCache: false,

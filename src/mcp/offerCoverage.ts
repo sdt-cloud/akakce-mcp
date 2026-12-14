@@ -168,5 +168,5 @@ export async function collectOffers(html: string, productId: string, fallback: A
   if (offers.length && lowestMarketPriceTry !== null && lowestMarketPriceTry < Math.min(...offers.map(o => o.priceTry))) {
     warnings.push('PRICE_MISMATCH');
   }
-  return { offers, marketPrices, lowestMarketPriceTry, reportedOfferCount, warnings, expansionError };
+  return { offers, marketPrices, lowestMarketPriceTry, reportedOfferCount, warnings, expansionError, excludedOfferCount: 0 };
 }
