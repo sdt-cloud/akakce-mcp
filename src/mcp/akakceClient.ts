@@ -1,3 +1,5 @@
+import { AkakceError, upstreamError } from './akakceErrors.ts';
+import { collectOffers } from './offerCoverage.ts';
 import { expandSearchVariants, normalizeTr } from '../utils/aktuelSearch.ts';
 import type {
   AkakceAutocompleteGroup,
@@ -32,10 +34,10 @@ export function assertAkakceUrl(target: string | URL): URL {
   try {
     url = new URL(target);
   } catch {
-    throw new Error('Geçersiz Akakçe adresi.');
+    throw new AkakceError('INVALID_ARGUMENT', 'Geçersiz Akakçe adresi.');
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.port || !AKAKCE_HOSTS.has(url.hostname)) {
-    throw new Error('Yalnızca HTTPS Akakçe adresleri (akakce.com) destekleniyor.');
+    throw new AkakceError('INVALID_ARGUMENT', 'Yalnızca HTTPS Akakçe adresleri (akakce.com) destekleniyor.');
   }
   return url;
 }
@@ -121,7 +123,7 @@ function resolveAkakceUrl(pathOrUrl: string): string {
 }
 
 function extractProductIdFromUrl(url: string): string {
-  const match = url.match(/,(\d+)\.html/i);
+  const match = url.match(/(?:,|%2c)(\d+)\.html/i);
   return match?.[1] ?? '';
 }
 
@@ -206,6 +208,8 @@ function buildCategoryPageUrl(baseUrl: string, targetPage: number, sortBy: Akakc
 }
 
 function parseSearchListHtml(html: string, queryForFallbackUrl: string): AkakceSearchProduct[] {
+  // The page can display recommendations even when the query has no matches.
+  if (/için herhangi bir ürün bulunamadı|Aşağıdaki ürünler ilginizi çekebilir/i.test(html)) return [];
   const listMatch =
     html.match(/<ul[^>]*id=["']APL["'][^>]*>([\s\S]*?)<\/ul>/i) ??
     html.match(/<ul[^>]*id=["']CPL["'][^>]*>([\s\S]*?)<\/ul>/i);
@@ -336,14 +340,17 @@ async function fetchHtmlWithRetry(targetUrl: string): Promise<{ finalUrl: string
         Number.isFinite(retryAfterSec) && retryAfterSec > 0
           ? Math.min(4000, retryAfterSec * 1000)
           : 1200 * (attempt + 1);
+      if (attempt === 2 || retryAfterSec > 4) break;
+      await res.body?.cancel();
       await sleep(waitMs);
       continue;
     }
     break;
   }
 
-  if (!res || !res.ok) {
-    throw new Error(`Akakçe.com HTTP ${res?.status ?? 0} (${res?.statusText ?? 'Hata'}) döndürdü.`);
+  if (!res) throw new AkakceError('NETWORK_ERROR', 'Akakçe yanıt vermedi.');
+  if (!res.ok) {
+    throw upstreamError(res.status);
   }
 
   const html = await res.text();
@@ -352,7 +359,7 @@ async function fetchHtmlWithRetry(targetUrl: string): Promise<{ finalUrl: string
     !html.includes('id="APL"') &&
     !html.includes('id="CPL"')
   ) {
-    throw new Error('Akakçe güvenlik doğrulaması tetiklendi.');
+    throw new AkakceError('UPSTREAM_BLOCKED', 'Akakçe güvenlik doğrulaması tetiklendi.');
   }
 
   return { finalUrl: res.url || targetUrl, html };
@@ -367,7 +374,7 @@ async function fetchSingleSearchPage(options: {
   page1Meta?: SinglePageResult;
 }): Promise<SinglePageResult> {
   const { query, sortBy, page, forceRefresh, explicitUrl, page1Meta } = options;
-  const pageCacheKey = `${query.toLocaleLowerCase('tr-TR')}|${sortBy}|p${page}`;
+  const pageCacheKey = (explicitUrl ?? '') + '|' + `${query.toLocaleLowerCase('tr-TR')}|${sortBy}|p${page}`;
 
   const cached = PAGE_CACHE.get(pageCacheKey);
   if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
@@ -531,6 +538,23 @@ async function resolveCategoryFallbackUrl(query: string): Promise<string | null>
   return null;
 }
 
+// Match distinctive SKUs without treating ordinary capacities as model numbers.
+function modelToken(query: string) {
+  return normalizeTr(query).split(/\s+/).find(t =>
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(t) && /[a-z]/.test(t) && /\d/.test(t) &&
+    (t.length >= 8 && t.includes('-') || t.length >= 7 && /[a-z]\d+[a-z]+\d+[a-z]/.test(t)));
+}
+
+function matchesModel(title: string, token: string) {
+  const parts = normalizeTr(title).split(/[^a-z0-9]+/);
+  const needle = token.replace(/-/g, '');
+  return parts.some((_, i) => {
+    let candidate = '';
+    for (let j = i; j < parts.length && candidate.length < needle.length; j++) candidate += parts[j];
+    return candidate === needle;
+  });
+}
+
 const MAX_AKAKCE_CRAWL_PAGES = 60;
 const CHUNK_PAGES_LIMIT = 16;
 const PARALLEL_BATCH_SIZE = 3;
@@ -551,6 +575,7 @@ export async function searchAkakce(options: {
 
   const prep = prepareAkakceQuery(rawQuery);
   let query = prep.effectiveQuery;
+  const sku = modelToken(query);
   const appliedSynonyms = new Set<string>(prep.displaySynonyms);
 
   const sortBy: AkakceSortBy = options.sortBy ?? 'popularity';
@@ -577,7 +602,8 @@ export async function searchAkakce(options: {
       forceRefresh: options.forceRefresh && startAkPage === 1,
     });
   } catch (primaryErr) {
-    // Recover from 429/Cloudflare using autocomplete category URL first, then synonym variants
+    if (sku || primaryErr instanceof AkakceError) throw primaryErr;
+    // Only fall back for ordinary text queries.
     const catUrl = await resolveCategoryFallbackUrl(query);
     if (catUrl) {
       const targetCatUrl = sortBy === 'popularity' ? catUrl : buildCategoryPageUrl(catUrl, 1, sortBy);
@@ -610,7 +636,7 @@ export async function searchAkakce(options: {
   }
 
   // If primary search returned 0 products, try autocomplete category URL or synonym fallback
-  if (page1Meta.products.length === 0) {
+  if (!sku && page1Meta.products.length === 0) {
     const catUrl = await resolveCategoryFallbackUrl(query);
     if (catUrl) {
       const targetCatUrl = sortBy === 'popularity' ? catUrl : buildCategoryPageUrl(catUrl, 1, sortBy);
@@ -630,7 +656,7 @@ export async function searchAkakce(options: {
     }
   }
 
-  if (page1Meta.products.length === 0 && prep.synonymFallbacks.length > 0) {
+  if (!sku && page1Meta.products.length === 0 && prep.synonymFallbacks.length > 0) {
     for (const syn of prep.synonymFallbacks.slice(0, 3)) {
       await sleep(300);
       try {
@@ -671,6 +697,7 @@ export async function searchAkakce(options: {
   let pagesFetched = combined.length > 0 ? 1 : 0;
   let allFromCache = entryPage.fromCache;
   let rateLimited = false;
+  let partialSearch = false;
 
   const maxPageForThisRun = fetchAll
     ? Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages, startAkPage + CHUNK_PAGES_LIMIT - 1)
@@ -721,6 +748,7 @@ export async function searchAkakce(options: {
       const expectedNum = pageNums[i];
       const itemRes = batchResults[i];
       if (!itemRes.ok) {
+        partialSearch = true;
         if (itemRes.is429) {
           rateLimited = true;
           lastValidHasNext = true;
@@ -769,17 +797,22 @@ export async function searchAkakce(options: {
     }
   }
 
-  const sliced = fetchAll ? combined : combined.slice(startOffset, endOffset);
+  const accessory = /\b(?:ekran koruyucu|kilif|koruyucu cam)\b/;
+  const matched = sku ? combined.filter(p => matchesModel(p.title, sku) &&
+    (accessory.test(normalizeTr(query)) || !accessory.test(normalizeTr(p.title)))) : combined;
+  const sliced = fetchAll ? matched : matched.slice(startOffset, endOffset);
   const hasMoreAfterChunk =
     fetchAll && lastValidHasNext && lastValidAkPage < Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages);
   const nextAkakcePage = hasMoreAfterChunk ? lastValidAkPage + 1 : null;
-  const hasMoreAfterSlice = combined.length > endOffset || lastValidHasNext;
+  const hasMoreAfterSlice = matched.length > endOffset || lastValidHasNext;
   const approxTotalItems = !lastValidHasNext
-    ? combined.length
-    : Math.max(combined.length, knownTotalAkPages * 32);
+    ? matched.length
+    : Math.max(matched.length, knownTotalAkPages * 32);
   const totalUiPages = fetchAll ? 1 : Math.max(uiPage, Math.ceil(approxTotalItems / limit));
 
   const fullData: AkakceSearchResponse = {
+    warnings: partialSearch ? ['PARTIAL_SEARCH'] : sku && !matched.length ? ['MODEL_NOT_FOUND'] : [],
+    priceSource: 'search',
     query: rawQuery,
     ...(prep.normalizedQuery || query !== rawQuery ? { normalizedQuery: query } : {}),
     ...(appliedSynonyms.size > 0 ? { appliedSynonyms: [...appliedSynonyms] } : {}),
@@ -803,7 +836,7 @@ export async function searchAkakce(options: {
     products: sliced,
   };
 
-  if (!rateLimited) {
+  if (!partialSearch) {
     SEARCH_CACHE.set(cacheKey, {
       expiresAt: Date.now() + CACHE_TTL_MS,
       data: fullData,
@@ -824,7 +857,7 @@ async function fetchAutocompleteRaw(q: string): Promise<AkakceAutocompleteGroup[
   });
 
   if (!res.ok) {
-    throw new Error(`Akakçe autocomplete HTTP ${res.status}`);
+    throw upstreamError(res.status);
   }
 
   const json = (await res.json()) as {
@@ -894,7 +927,7 @@ export async function autocompleteAkakce(query: string): Promise<{
 async function resolveProductTargetUrl(productUrlOrId: string): Promise<string> {
   const trimmed = productUrlOrId.trim();
   if (!trimmed) {
-    throw new Error('Akakçe ürün URL adresi veya ürün ID (productId) gerekli.');
+    throw new AkakceError('INVALID_ARGUMENT', 'Akakçe ürün URL adresi veya ürün ID (productId) gerekli.');
   }
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     return assertAkakceUrl(trimmed.replace(/^http:\/\//i, 'https://')).toString();
@@ -920,7 +953,7 @@ async function resolveProductTargetUrl(productUrlOrId: string): Promise<string> 
     }
   }
   if (trimmed.includes('/arama/?')) {
-    throw new Error('Bu ürün Akakçe’de tek satıcılı (TEK FİYAT) ilan olarak listeleniyor; çoklu satıcı karşılaştırma sayfası bulunmuyor.');
+    throw new AkakceError('INVALID_ARGUMENT', 'Bu ürün Akakçe’de tek satıcılı (TEK FİYAT) ilan olarak listeleniyor; çoklu satıcı karşılaştırma sayfası bulunmuyor.');
   }
   const search = await searchAkakce({ query: trimmed, limit: 10 });
   const exact =
@@ -929,7 +962,7 @@ async function resolveProductTargetUrl(productUrlOrId: string): Promise<string> 
   if (exact) {
     return exact.akakceUrl;
   }
-  throw new Error(`Akakçe ürün sayfası bulunamadı: "${trimmed}". Önce akakce_search ile arayıp çoklu satıcılı bir ürün URL veya productId alın.`);
+  throw new AkakceError('PRODUCT_NOT_FOUND', `Akakçe ürün sayfası bulunamadı: "${trimmed}". Önce akakce_search ile arayıp çoklu satıcılı bir ürün URL veya productId alın.`);
 }
 
 export async function getAkakceProductDetails(
@@ -944,20 +977,28 @@ export async function getAkakceProductDetails(
 
   const res = await fetchAkakce(targetUrl, {
     headers: BROWSER_HEADERS,
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(14000),
   });
 
   if (!res.ok) {
-    throw new Error(`Akakçe ürün sayfası HTTP ${res.status} döndürdü (${targetUrl}).`);
+    throw upstreamError(res.status);
   }
 
   const html = await res.text();
   const finalUrl = res.url || targetUrl;
-  const productId = extractProductIdFromUrl(finalUrl) || productUrlOrId;
+  const requestedId = extractProductIdFromUrl(new URL(targetUrl).pathname);
+  const productId = extractProductIdFromUrl(new URL(finalUrl).pathname);
+  if (requestedId && productId !== requestedId) {
+    throw new AkakceError('PRODUCT_MISMATCH', 'Başka bir ürüne yönlendirildi.');
+  }
+  if (!productId) throw new AkakceError('INVALID_ARGUMENT', 'Akakçe ürün bağlantısı gerekli.');
+  if (/cf-browser-verification|<title>Just a moment|<title>Attention Required/i.test(html)) {
+    throw new AkakceError('UPSTREAM_BLOCKED', 'Akakçe doğrulama istiyor.');
+  }
 
   // 1. Parse <ul id="PL"> live seller offers
   const plMatch = html.match(/<ul[^>]*id=["']PL["'][^>]*>([\s\S]*?)<\/ul>/i);
-  const offers: AkakceSellerOffer[] = [];
+  const fallback: AkakceSellerOffer[] = [];
   if (plMatch?.[1]) {
     const liChunks = plMatch[1].split(/<li\b/i).slice(1);
     liChunks.forEach((rawLi) => {
@@ -992,12 +1033,15 @@ export async function getAkakceProductDetails(
       const vSpan =
         li.match(/<span[^>]*class=["'](?:[^"']*\s)?v_v8(?:\s[^"']*)?["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? '';
       const imgAlt = decodeHtml(vSpan.match(/<img[^>]+alt=["']([^"']+)["']/i)?.[1] ?? '');
-      const vText = decodeHtml(vSpan).replace(/^\/+/, '');
-      const marketplace = imgAlt || (vText.split('/')[0] ?? 'Mağaza');
+      const vText = decodeHtml(vSpan.split(/<span\b/i)[0]).replace(/^\/+/, '').trim();
+      const marketplace = imgAlt || vText.split('/')[0] || 'Mağaza';
 
-      offers.push({
-        rank: offers.length + 1,
-        isCheapest: offers.length === 0 || /en ucuz/i.test(badgeText),
+      const shippingTry = /ücretsiz/i.test(shippingInfo) ? 0 : /\d/.test(shippingInfo) ? parseTurkishTry(shippingInfo) : undefined;
+      fallback.push({
+        shippingTry,
+        totalTry: shippingTry === undefined ? undefined : Math.round((priceTry + shippingTry) * 100) / 100,
+        rank: fallback.length + 1,
+        isCheapest: fallback.length === 0 || /en ucuz/i.test(badgeText),
         marketplace,
         sellerName: vText || marketplace,
         sellerTitle: sellerTitle || decodeHtml(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ''),
@@ -1012,6 +1056,16 @@ export async function getAkakceProductDetails(
       });
     });
   }
+
+  const coverage = await collectOffers(html, productId, fallback, async url => {
+    const response = await fetchAkakce(url, {
+      headers: { ...BROWSER_HEADERS, Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw upstreamError(response.status);
+    return response.json();
+  });
+  const { offers } = coverage;
 
   // 2. Parse <table class="graph_table"> real price history
   const priceHistory: AkakcePriceHistoryRow[] = [];
@@ -1097,7 +1151,7 @@ export async function getAkakceProductDetails(
             color: vr.color ?? '',
             akakceUrl: vr.url ? resolveAkakceUrl(vr.url) : '',
             priceTry: pVal && pVal > 0 ? pVal : null,
-            inStock: !String(firstOffer?.availability ?? '').includes('OutOfStock'),
+            inStock: firstOffer?.availability ? /(?:^|\/)InStock$/i.test(firstOffer.availability) : null,
           });
 
           // Match direct offer URLs from JSON-LD back into PL offers when available
@@ -1105,10 +1159,11 @@ export async function getAkakceProductDetails(
             for (const jOffer of vOffers) {
               if (!jOffer.url || !jOffer.price) continue;
               const jPrice = Number(jOffer.price);
-              const matched = offers.find(
-                (o) => Math.abs(o.priceTry - jPrice) < 1 && !o.directUrl,
-              );
-              if (matched) matched.directUrl = jOffer.url;
+              const seller = jOffer.seller?.name;
+              if (!seller || !/^https:\/\//i.test(jOffer.url)) continue;
+              const matches = offers.filter(o => o.priceTry === jPrice &&
+                normalizeTr(o.sellerName) === normalizeTr(seller));
+              if (matches.length === 1) matches[0].directUrl = jOffer.url;
             }
           }
         }
@@ -1135,8 +1190,8 @@ export async function getAkakceProductDetails(
   }
 
   const prices = offers.map((o) => o.priceTry).filter((p) => p > 0);
-  const lowestPriceTry = prices.length > 0 ? Math.min(...prices) : 0;
-  const highestListedPriceTry = prices.length > 0 ? Math.max(...prices) : 0;
+  const lowestPriceTry = prices.length > 0 ? Math.min(...prices) : null;
+  const highestListedPriceTry = prices.length > 0 ? Math.max(...prices) : null;
 
   if (productId && title) {
     PRODUCT_URL_BY_ID.set(productId, {
@@ -1160,17 +1215,16 @@ export async function getAkakceProductDetails(
     ratingCount,
     fromCache: false,
     fetchedAt: new Date().toISOString(),
-    offers,
+    ...coverage,
     priceHistory,
     specs,
     variants,
     similarProducts,
   };
 
-  DETAIL_CACHE.set(targetUrl, {
-    expiresAt: Date.now() + CACHE_TTL_MS,
-    data: details,
-  });
+  if (!coverage.expansionError) {
+    DETAIL_CACHE.set(targetUrl, { expiresAt: Date.now() + CACHE_TTL_MS, data: details });
+  }
 
   return details;
 }

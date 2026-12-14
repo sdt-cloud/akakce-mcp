@@ -5,7 +5,7 @@ export const AKAKCE_MCP_TOOLS: McpToolDefinition[] = [
     name: 'akakce_search',
     title: 'Akakçe Canlı Ürün Arama',
     description:
-      'Akakçe.com arama sayfasını (/arama/?q=...) canlı olarak sorgular; eşleşen ürünleri, en düşük TL fiyatlarını, satıcı sayılarını ve Akakçe ürün linklerini döndürür.',
+      'Akakçe.com arama sayfasını (/arama/?q=...) canlı olarak sorgular; eşleşen ürünleri, arama sayfasında görünen (stok doğrulaması yapılmamış) fiyatları, satıcı sayılarını ve Akakçe ürün linklerini döndürür.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -54,10 +54,13 @@ export const AKAKCE_MCP_TOOLS: McpToolDefinition[] = [
     name: 'akakce_get_product_offers',
     title: 'Akakçe Canlı Satıcı Fiyatları',
     description:
-      'Belirli bir Akakçe ürün sayfasına girerek tüm mağaza tekliflerini (n11, Hepsiburada, Trendyol, Amazon, İdefix, PttAVM), kargo bilgisini, stok durumunu ve teknik özellikleri getirir.',
+      'Satıcı tekliflerini ve stok doğrulaması olmayan piyasa fiyatlarını (marketPrices) ayrı döndürür. nextOffset ile devam edin. PARTIAL_OFFERS kaynakta eksik kapsam demektir.',
     inputSchema: {
       type: 'object',
       properties: {
+        seller: { type: 'string', description: 'Platform veya satıcı adını filtreler. Örnek Vatan Bilgisayar.' },
+        limit: { type: 'number', default: 50, description: 'Yanıttaki teklif sayısı (1–200).' },
+        offset: { type: 'number', default: 0, description: 'İlk kaydın sırası, sıfırdan başlar. Devam için nextOffset kullanın.' },
         productUrlOrId: {
           type: 'string',
           description:
@@ -122,6 +125,9 @@ export const AKAKCE_MCP_TOOLS: McpToolDefinition[] = [
           type: 'string',
           description: 'Aranacak ürün adı veya modeli (ör. "Samsung A35 256 GB", "PlayStation 5 Slim").',
         },
+        offerLimit: { type: 'number', default: 16, description: 'Ürün başına ayrıntılı teklif sayısı (1–100). sellers listesi tüm okunan satıcıları içerir.' },
+        seller: { type: 'string', description: 'Önizlemeyi oluşturmadan önce platform veya satıcı adına göre süzer.' },
+        forceRefresh: { type: 'boolean', default: false, description: 'Arama ve ürün önbelleğini atlar.' },
         topProducts: {
           type: 'number',
           description: 'Satıcı listesi incelenecek ilk ürün sayısı (1–5 arası, varsayılan: 3).',
