@@ -182,6 +182,8 @@ Arama fiyatı Akakçe arama kartına aittir. Satın alma karşılaştırmasında
 - `offerCount` filtreye uyan, `fetchedOfferCount` okunan, `reportedOfferCount` kaynağın bildirdiği teklif sayısıdır. `limit` varsayılan 50, üst sınır 200'dür. `nextOffset` sayıysa sonraki çağrıda aynı ürün ve filtreyle `offset` olarak kullanın. `null` okunan satırların sonunu gösterir. Kaynak toplamının tamamına ulaşılacağı garanti edilmez.
 - `lowestPriceTry` kargo hariç en düşük teklif fiyatıdır. Teklif yoksa `null` döner. `cheapestOffer` sıralamasında bilinen kargo bedeli hesaba katılır. Kargo bilinmiyorsa `totalTry` verilmez. `lowestMarketPriceTry` ayrı gösterilir.
 - `seller` hem platformu hem satıcıyı arar. `akakce_compare_product_prices` içinde `offerLimit` varsayılan 16, üst sınır 100'dür. `sellers` önizlemenin dışında kalan satıcı adlarını da içerir. `searchLowestPriceTry` filtresiz arama fiyatını korur.
+- `akakce_search` her `fetchAll` çağrısında en fazla 16 kaynak sayfası işler. `nextAkakcePage` doluysa `fetchAll=true` ile `startAkakcePage` olarak gönderin. `fetchedAll=true` ancak son blok tamamlandığında döner. `PARTIAL_SEARCH` varsa sonuçlar eksik olabilir.
+- `akakce_compare_product_prices` başarıyla incelenen ürünleri `comparedCount`, okunamayanları `failedCount` ile bildirir. Tüm ayrıntılar başarısızsa araç hata döndürür. Geçmiş yoksa `minRecordedTry` ve `maxRecordedTry` alanları boş kalır.
 
 Örnek mağaza sorgusu (`akakce_get_product_offers`)
 

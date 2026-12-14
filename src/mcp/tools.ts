@@ -149,12 +149,15 @@ const looseBool = z.preprocess(
   (v) => (v === 'true' ? true : v === 'false' ? false : v),
   z.boolean(),
 );
-const intIn = (min: number, max: number) => z.coerce.number().int().transform((n) => Math.min(max, Math.max(min, n)));
+const intIn = (min: number, max: number) => z.union([
+  z.number(), z.string().trim().regex(/^-?\d+$/).transform(Number),
+]).pipe(z.number().int()).transform((n) => Math.min(max, Math.max(min, n)));
 const market = z.enum(MARKETS).default('hepsi');
 
 const akakceSort = z.enum(['popularity', 'lowest_price', 'highest_price']).default('popularity');
 const productRef = z.string().trim().min(1, 'productUrlOrId boş olamaz.').max(500);
 
+const sellerName = z.string().trim().min(1).max(100).refine(s => /[a-z0-9]/.test(normalizeTr(s)), 'Mağaza adı gerekli.');
 const TOOL_SCHEMAS = {
   akakce_search: z.object({
     query: z.string().trim().min(1, 'query boş olamaz.').max(200),
@@ -167,7 +170,7 @@ const TOOL_SCHEMAS = {
   }),
   akakce_get_product_offers: z.object({
     productUrlOrId: productRef, forceRefresh: looseBool.default(false),
-    seller: z.string().trim().min(1).max(100).optional(),
+    seller: sellerName.optional(),
     offset: intIn(0, 10000).default(0), limit: intIn(1, 200).default(50),
   }),
   akakce_get_price_history: z.object({ productUrlOrId: productRef, forceRefresh: looseBool.default(false) }),
@@ -176,7 +179,7 @@ const TOOL_SCHEMAS = {
     query: z.string().trim().min(1, 'query boş olamaz.').max(200),
     topProducts: intIn(1, 5).default(3),
     forceRefresh: looseBool.default(false),
-    seller: z.string().trim().min(1).max(100).optional(),
+    seller: sellerName.optional(),
     offerLimit: intIn(1, 100).default(16),
     sortBy: akakceSort,
   }),
@@ -210,7 +213,7 @@ const TOOL_SCHEMAS = {
   }),
   aktuel_liste_tara: z.object({
     items: z
-      .union([z.array(z.coerce.string()), z.string().transform((s) => s.split(','))])
+      .union([z.array(z.string()), z.string().transform((s) => s.split(','))])
       .transform((arr) => arr.map((x) => x.trim()).filter(Boolean))
       .pipe(z.array(z.string().max(200)).min(1, 'En az bir ürün gerekli.').max(50, 'En fazla 50 ürün taranabilir.')),
     market,
@@ -254,7 +257,8 @@ function selectOffers(d: AkakceProductDetails, seller?: string) {
   const term = seller ? key(seller) : '';
   if (seller && !term) throw new AkakceError('INVALID_ARGUMENT', 'Mağaza adı gerekli.');
   const matches = (name: string) => !term || key(name).includes(term);
-  const offers = d.offers.filter(o => matches(o.marketplace) || matches(o.sellerName));
+  const offers = seller ? d.offers.filter(o => matches(o.marketplace) || matches(o.sellerName))
+    .map((offer, i) => ({ ...offer, rank: i + 1, isCheapest: i === 0 })) : d.offers;
   const marketPrices = d.marketPrices.filter(p => matches(p.store));
   const prices = offers.map(o => o.priceTry);
   const warnings = d.warnings.filter(w => !seller || !['PRICE_MISMATCH', 'MARKET_PRICE_ONLY', 'NO_OFFERS'].includes(w));
@@ -322,8 +326,8 @@ export async function executeMcpTool(
           akakceUrl: d.akakceUrl,
           warnings: d.warnings, expansionError: d.expansionError,
           currentLowestTry: d.lowestPriceTry,
-          minRecordedTry: prices.length > 0 ? Math.min(...prices) : d.lowestPriceTry,
-          maxRecordedTry: prices.length > 0 ? Math.max(...prices) : d.lowestPriceTry,
+          minRecordedTry: prices.length > 0 ? Math.min(...prices) : null,
+          maxRecordedTry: prices.length > 0 ? Math.max(...prices) : null,
           historyCount: d.priceHistory.length,
           fromCache: d.fromCache,
           fetchedAt: d.fetchedAt,
@@ -371,7 +375,14 @@ export async function executeMcpTool(
             }
           }),
         );
-        return ok(toolName, { query, seller, excludedCount: search.excludedCount, warnings: search.warnings, searchUrl: search.searchUrl, comparedCount: items.length, items });
+        const failures = items.filter(item => item.error_code);
+        const allFailed = failures.length > 0 && failures.length === items.length;
+        const result = ok(toolName, {
+          query, seller, excludedCount: search.excludedCount, warnings: search.warnings, searchUrl: search.searchUrl,
+          comparedCount: items.length - failures.length, failedCount: failures.length, items,
+          ...(allFailed ? { error_code: failures[0].error_code, error: 'Karşılaştırma için teklifler alınamadı.' } : {}),
+        });
+        return allFailed ? { ...result, isError: true } : result;
       }
       case 'aktuel_bu_hafta': {
         const a = parseToolArgs(toolName, args);

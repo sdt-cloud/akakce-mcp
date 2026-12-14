@@ -56,8 +56,23 @@ async function fetchAkakce(target: string, options: RequestInit): Promise<Respon
     await response.body?.cancel();
     url = assertAkakceUrl(new URL(location, url));
   }
-  throw new Error('Akakçe yönlendirme sınırına ulaşıldı.');
+  throw new AkakceError('UPSTREAM_HTTP_ERROR', 'Akakçe yönlendirme sınırına ulaşıldı.');
 }
+
+// Collapse simultaneous cache misses, including retries. Never retain a settled promise.
+function singleFlight<T>() {
+  const active = new Map<string, Promise<T>>();
+  return (key: string, load: () => Promise<T>) => {
+    const pending = active.get(key);
+    if (pending) return pending;
+    const task = load().finally(() => active.delete(key));
+    active.set(key, task);
+    return task;
+  };
+}
+const loadPage = singleFlight<SinglePageResult>();
+const loadProduct = singleFlight<AkakceProductDetails>();
+const loadSuggestions = singleFlight<AkakceAutocompleteGroup[]>();
 
 const CACHE_TTL_MS = 1000 * 60 * 5; // 5 minutes
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -93,8 +108,8 @@ function decodeHtml(raw: string): string {
 }
 
 function parseTurkishTry(raw: string): number {
-  const cleaned = raw.replace(/[^\d.,]/g, '').trim();
-  if (!cleaned) return 0;
+  const cleaned = raw.replace(/\s/g, '').match(/[-−]?\d[\d.,]*/)?.[0];
+  if (!cleaned || !/^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$|^\d+\.\d{1,2}$/.test(cleaned)) return 0;
   // Format like 28.899,00 or 28.899
   if (/\d\.\d{3}/.test(cleaned) || cleaned.includes(',')) {
     const normalized = cleaned.replace(/\./g, '').replace(',', '.');
@@ -124,7 +139,7 @@ function resolveAkakceUrl(pathOrUrl: string): string {
 }
 
 function extractProductIdFromUrl(url: string): string {
-  const match = url.match(/(?:,|%2c)(\d+)\.html/i);
+  const match = url.match(/(?:,|%2c)(\d+)\.html$/i);
   return match?.[1] ?? '';
 }
 
@@ -262,8 +277,16 @@ function parseSearchListHtml(html: string, queryForFallbackUrl: string): AkakceS
     const offerCount = cpMatch?.[1] ? parseInt(cpMatch[1], 10) : 1;
     const followersCount = fcMatch?.[1] ? parseInt(fcMatch[1], 10) : 0;
     const discountPct = discMatch?.[1] ? parseInt(discMatch[1], 10) : null;
-    const hasDetailPage = Boolean(href);
-    const akakceUrl = href
+    let hasDetailPage = false;
+    if (href) {
+      try {
+        const link = assertAkakceUrl(resolveAkakceUrl(href));
+        const linkId = extractProductIdFromUrl(link.pathname);
+        if (linkId && linkId !== productId) continue;
+        hasDetailPage = Boolean(linkId);
+      } catch { continue; }
+    }
+    const akakceUrl = hasDetailPage
       ? resolveAkakceUrl(href)
       : `${AKAKCE_BASE}/arama/?q=${encodeURIComponent(title || queryForFallbackUrl)}`;
     const imageUrl = imgMatch?.[1] ? resolveAkakceUrl(imgMatch[1]) : '';
@@ -341,7 +364,10 @@ async function fetchHtmlWithRetry(targetUrl: string): Promise<{ finalUrl: string
         Number.isFinite(retryAfterSec) && retryAfterSec > 0
           ? Math.min(4000, retryAfterSec * 1000)
           : 1200 * (attempt + 1);
-      if (attempt === 2 || retryAfterSec > 4) break;
+      // Without an explicit short delay, pass rate limits back to the caller.
+      if (attempt === 2 || retryAfterSec > 4 ||
+          (res.status === 429 && !(retryAfterSec > 0)) ||
+          (res.headers.has('retry-after') && !Number.isFinite(retryAfterSec))) break;
       await res.body?.cancel();
       await sleep(waitMs);
       continue;
@@ -382,53 +408,58 @@ async function fetchSingleSearchPage(options: {
     return { ...cached.data, fromCache: true };
   }
 
-  let targetUrl = explicitUrl ?? '';
-  if (!targetUrl) {
-    if (page === 1) {
-      targetUrl = buildSearchPageUrl({ query, sortBy, akakcePage: 1 });
-    } else {
-      const p1 =
-        page1Meta ??
-        (await fetchSingleSearchPage({ query, sortBy, page: 1, forceRefresh: false }));
-      targetUrl = buildSearchPageUrl({ query, sortBy, akakcePage: page, page1Meta: p1 });
+  return loadPage(pageCacheKey, async () => {
+    let targetUrl = explicitUrl ?? '';
+    if (!targetUrl) {
+      if (page === 1) {
+        targetUrl = buildSearchPageUrl({ query, sortBy, akakcePage: 1 });
+      } else {
+        const p1 =
+          page1Meta ??
+          (await fetchSingleSearchPage({ query, sortBy, page: 1, forceRefresh: false }));
+        targetUrl = buildSearchPageUrl({ query, sortBy, akakcePage: page, page1Meta: p1 });
+      }
     }
-  }
 
-  let { finalUrl, html } = await fetchHtmlWithRetry(targetUrl);
-  const sortCode = getAkakceSortCode(sortBy);
+    let { finalUrl, html } = await fetchHtmlWithRetry(targetUrl);
+    const sortCode = getAkakceSortCode(sortBy);
 
-  // When /arama/?q=...&s=4 redirects to /category.html, Akakçe strips ?s=; re-fetch with ,1,4.html
-  if (
-    page === 1 &&
-    sortCode !== 1 &&
-    finalUrl &&
-    !finalUrl.includes('/arama/') &&
-    !new RegExp(`,${page},${sortCode}\\.html$`, 'i').test(new URL(finalUrl).pathname)
-  ) {
-    const sortedCategoryUrl = buildCategoryPageUrl(finalUrl, 1, sortBy);
-    const sortedRes = await fetchHtmlWithRetry(sortedCategoryUrl);
-    finalUrl = sortedRes.finalUrl;
-    html = sortedRes.html;
-  }
+    // When /arama/?q=...&s=4 redirects to /category.html, Akakçe strips ?s=; re-fetch with ,1,4.html
+    if (
+      page === 1 &&
+      sortCode !== 1 &&
+      finalUrl &&
+      !finalUrl.includes('/arama/') &&
+      !new RegExp(`,${page},${sortCode}\\.html$`, 'i').test(new URL(finalUrl).pathname)
+    ) {
+      const sortedCategoryUrl = buildCategoryPageUrl(finalUrl, 1, sortBy);
+      const sortedRes = await fetchHtmlWithRetry(sortedCategoryUrl);
+      finalUrl = sortedRes.finalUrl;
+      html = sortedRes.html;
+    }
 
-  const products = parseSearchListHtml(html, query);
-  checkParserOutput('akakce-arama', html, products.length, finalUrl);
-  const pager = parsePagerHtml(html, page);
-  const data: SinglePageResult = {
-    searchUrl: finalUrl,
-    redirectedToCategory: Boolean(finalUrl && !finalUrl.includes('/arama/')),
-    products,
-    pager,
-    fromCache: false,
-    fetchedAt: new Date().toISOString(),
-  };
+    const products = parseSearchListHtml(html, query);
+    if (!products.length && !/ürün bulunamadı|sonuç bulunamadı|aradığınız kriterlere uygun|Aşağıdaki ürünler ilginizi çekebilir/i.test(html)) {
+      checkParserOutput('akakce-arama', html, 0, finalUrl);
+      throw new AkakceError('PARSE_ERROR', 'Akakçe arama listesi okunamadı.');
+    }
+    const pager = parsePagerHtml(html, page);
+    const data: SinglePageResult = {
+      searchUrl: finalUrl,
+      redirectedToCategory: Boolean(finalUrl && !finalUrl.includes('/arama/')),
+      products,
+      pager,
+      fromCache: false,
+      fetchedAt: new Date().toISOString(),
+    };
 
-  PAGE_CACHE.set(pageCacheKey, {
-    expiresAt: Date.now() + CACHE_TTL_MS,
-    data,
+    PAGE_CACHE.set(pageCacheKey, {
+      expiresAt: Date.now() + CACHE_TTL_MS,
+      data,
+    });
+
+    return data;
   });
-
-  return data;
 }
 
 const AKAKCE_CANONICAL_PHRASES: Array<[RegExp, string]> = [
@@ -558,6 +589,8 @@ export async function searchAkakce(options: {
     throw new Error('Arama sorgusu (query) boş olamaz.');
   }
 
+  // Reserve time for detail lookups in compare calls.
+  const deadline = Date.now() + 18000;
   const prep = prepareAkakceQuery(rawQuery);
   let query = prep.effectiveQuery;
   const { matches, hasModel } = createProductMatcher(query);
@@ -683,26 +716,21 @@ export async function searchAkakce(options: {
   let pagesFetched = initialProducts.length > 0 ? 1 : 0;
   let allFromCache = entryPage.fromCache;
   let rateLimited = false;
-  let partialSearch = false;
+  let partialSearch = entryPage.pager.currentPage !== startAkPage;
 
-  const maxPageForThisRun = fetchAll
-    ? Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages, startAkPage + CHUNK_PAGES_LIMIT - 1)
-    : Math.min(
-        MAX_AKAKCE_CRAWL_PAGES,
-        knownTotalAkPages,
-        Math.max(1, Math.ceil((endOffset + 1) / 32)),
-      );
-
+  // A continuation starts a new block even past the regular search limit.
+  const estimatedPages = Math.ceil((endOffset + 1) / 32);
+  const pageCeiling = fetchAll ? startAkPage + CHUNK_PAGES_LIMIT - 1
+    : Math.min(MAX_AKAKCE_CRAWL_PAGES, Math.max(CHUNK_PAGES_LIMIT, estimatedPages));
   let nextBatchStart = startAkPage + 1;
-  while (
-    lastValidHasNext &&
-    nextBatchStart <= Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages) &&
-    (fetchAll ? nextBatchStart <= maxPageForThisRun : matched.length <= endOffset)
-  ) {
-    const dynamicLimit = fetchAll
-      ? Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages, startAkPage + CHUNK_PAGES_LIMIT - 1)
-      : Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages, Math.max(nextBatchStart, maxPageForThisRun));
-
+  while (lastValidHasNext && nextBatchStart <= Math.min(pageCeiling, knownTotalAkPages) &&
+      (fetchAll || matched.length <= endOffset)) {
+    if (Date.now() >= deadline) {
+      partialSearch = true;
+      break;
+    }
+    const dynamicLimit = Math.min(pageCeiling, knownTotalAkPages,
+      fetchAll ? pageCeiling : Math.max(nextBatchStart, estimatedPages));
     const batchEnd = Math.min(nextBatchStart + PARALLEL_BATCH_SIZE - 1, dynamicLimit);
     if (batchEnd < nextBatchStart) break;
 
@@ -723,8 +751,7 @@ export async function searchAkakce(options: {
           });
           return { ok: true as const, data };
         } catch (err) {
-          const msg = err instanceof Error ? err.message : '';
-          return { ok: false as const, is429: /429|503/.test(msg) };
+          return { ok: false as const, is429: err instanceof AkakceError && err.status === 429 };
         }
       }),
     );
@@ -735,18 +762,15 @@ export async function searchAkakce(options: {
       const itemRes = batchResults[i];
       if (!itemRes.ok) {
         partialSearch = true;
-        if (itemRes.is429) {
-          rateLimited = true;
-          lastValidHasNext = true;
-        } else {
-          lastValidHasNext = false;
-        }
+        rateLimited = itemRes.is429;
+        lastValidHasNext = true;
         reachedEnd = true;
         break;
       }
 
       const pageRes = itemRes.data;
       if (pageRes.products.length === 0 || pageRes.pager.currentPage !== expectedNum) {
+        partialSearch = true;
         reachedEnd = true;
         lastValidHasNext = false;
         break;
@@ -756,7 +780,7 @@ export async function searchAkakce(options: {
       lastValidAkPage = expectedNum;
       allFromCache = allFromCache && pageRes.fromCache;
       if (pageRes.pager.totalPages > knownTotalAkPages) {
-        knownTotalAkPages = Math.min(MAX_AKAKCE_CRAWL_PAGES, pageRes.pager.totalPages);
+        knownTotalAkPages = pageRes.pager.totalPages;
       }
       lastValidHasNext = pageRes.pager.hasNextPage;
       lastNextUrl = pageRes.pager.nextPageUrl;
@@ -769,6 +793,7 @@ export async function searchAkakce(options: {
           addedOnPage += 1;
         }
       }
+      if (!addedOnPage) partialSearch = true;
       if (addedOnPage === 0 || !pageRes.pager.hasNextPage) {
         reachedEnd = true;
         lastValidHasNext = false;
@@ -784,9 +809,8 @@ export async function searchAkakce(options: {
   }
 
   const sliced = fetchAll ? matched : matched.slice(startOffset, endOffset);
-  const hasMoreAfterChunk =
-    fetchAll && lastValidHasNext && lastValidAkPage < Math.min(MAX_AKAKCE_CRAWL_PAGES, knownTotalAkPages);
-  const nextAkakcePage = hasMoreAfterChunk ? lastValidAkPage + 1 : null;
+  partialSearch ||= !fetchAll && lastValidHasNext && lastValidAkPage >= pageCeiling && matched.length <= endOffset;
+  const nextAkakcePage = (fetchAll || partialSearch) && lastValidHasNext ? lastValidAkPage + 1 : null;
   const hasMoreAfterSlice = matched.length > endOffset || lastValidHasNext;
   const approxTotalItems = !lastValidHasNext
     ? matched.length
@@ -809,7 +833,7 @@ export async function searchAkakce(options: {
     hasNextPage: fetchAll ? Boolean(nextAkakcePage) : hasMoreAfterSlice && sliced.length > 0,
     nextPageUrl: lastNextUrl,
     pagesFetched,
-    fetchedAll: fetchAll,
+    fetchedAll: fetchAll && !lastValidHasNext && !partialSearch,
     nextAkakcePage,
     rateLimited: rateLimited || undefined,
     searchUrl: page1Meta.searchUrl,
@@ -830,7 +854,11 @@ export async function searchAkakce(options: {
   return fullData;
 }
 
-async function fetchAutocompleteRaw(q: string): Promise<AkakceAutocompleteGroup[]> {
+function fetchAutocompleteRaw(q: string) {
+  return loadSuggestions(q, () => readSuggestions(q));
+}
+
+async function readSuggestions(q: string): Promise<AkakceAutocompleteGroup[]> {
   const url = `${AKAKCE_AC_URL}?q=${encodeURIComponent(q)}`;
   const res = await fetchAkakce(url, {
     headers: {
@@ -857,14 +885,18 @@ async function fetchAutocompleteRaw(q: string): Promise<AkakceAutocompleteGroup[
     };
   };
 
-  return (json.result?.groups ?? []).map((g) => ({
+  if (!Array.isArray(json?.result?.groups) || (json.r !== undefined && json.r !== 0) ||
+      json.result.groups.some(g => !g || (g.items !== undefined && !Array.isArray(g.items)))) {
+    throw new AkakceError('PARSE_ERROR', 'Otomatik tamamlama yanıtı okunamadı.');
+  }
+  return json.result.groups.map((g) => ({
     title: g.title ?? 'Sonuçlar',
     items: (g.items ?? [])
-      .filter((it) => it.text && it.action?.url)
+      .filter((it) => typeof it?.text === 'string' && typeof it.action?.url === 'string' && it.action.url)
       .map((it) => {
         const akakceUrl = resolveAkakceUrl(it.action?.url ?? '');
         const code = String(it.action?.code ?? extractProductIdFromUrl(akakceUrl));
-        if (it.action?.type === 'p' && code) {
+        if (it.action?.type === 'p' && code && extractProductIdFromUrl(akakceUrl) === code) {
           PRODUCT_URL_BY_ID.set(code, {
             title: it.text ?? '',
             akakceUrl,
@@ -908,57 +940,43 @@ export async function autocompleteAkakce(query: string): Promise<{
   return { query: trimmed, groups };
 }
 
-async function resolveProductTargetUrl(productUrlOrId: string): Promise<string> {
+function resolveProductTargetUrl(productUrlOrId: string): string {
   const trimmed = productUrlOrId.trim();
   if (!trimmed) {
     throw new AkakceError('INVALID_ARGUMENT', 'Akakçe ürün URL adresi veya ürün ID (productId) gerekli.');
   }
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    return assertAkakceUrl(trimmed.replace(/^http:\/\//i, 'https://')).toString();
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+    const url = assertAkakceUrl(trimmed.startsWith('/') ? resolveAkakceUrl(trimmed) : trimmed.replace(/^http:\/\//i, 'https://'));
+    if (!extractProductIdFromUrl(url.pathname) || url.hostname === 'api6.akakce.com') {
+      throw new AkakceError('INVALID_ARGUMENT', 'Akakçe ürün bağlantısı gerekli.');
+    }
+    url.hash = '';
+    return url.toString();
   }
-  if (trimmed.startsWith('/')) {
-    return resolveAkakceUrl(trimmed);
+  if (!/^[1-9]\d{0,15}$/.test(trimmed)) {
+    throw new AkakceError('INVALID_ARGUMENT', 'Akakçe ürün bağlantısı veya sayısal ürün kimliği gerekli.');
   }
   const cached = PRODUCT_URL_BY_ID.get(trimmed);
   if (cached?.akakceUrl) {
     return cached.akakceUrl;
   }
-  if (/^\d+$/.test(trimmed)) {
-    return `${AKAKCE_BASE}/urun/en-ucuz-x-fiyati,${trimmed}.html`;
-  }
-
-  // Fallback: look up numeric ID or model string via Akakçe search
-  const ac = await autocompleteAkakce(trimmed);
-  for (const group of ac.groups) {
-    for (const item of group.items) {
-      if (item.code === trimmed || item.akakceUrl.includes(`,${trimmed}.html`)) {
-        return item.akakceUrl;
-      }
-    }
-  }
-  if (trimmed.includes('/arama/?')) {
-    throw new AkakceError('INVALID_ARGUMENT', 'Bu ürün Akakçe’de tek satıcılı (TEK FİYAT) ilan olarak listeleniyor; çoklu satıcı karşılaştırma sayfası bulunmuyor.');
-  }
-  const search = await searchAkakce({ query: trimmed, limit: 10 });
-  const exact =
-    search.products.find((p) => p.productId === trimmed && p.hasDetailPage) ??
-    search.products.find((p) => p.hasDetailPage);
-  if (exact) {
-    return exact.akakceUrl;
-  }
-  throw new AkakceError('PRODUCT_NOT_FOUND', `Akakçe ürün sayfası bulunamadı: "${trimmed}". Önce akakce_search ile arayıp çoklu satıcılı bir ürün URL veya productId alın.`);
+  return `${AKAKCE_BASE}/urun/en-ucuz-x-fiyati,${trimmed}.html`;
 }
 
 export async function getAkakceProductDetails(
   productUrlOrId: string,
   options: { forceRefresh?: boolean } = {},
 ): Promise<AkakceProductDetails> {
-  const targetUrl = await resolveProductTargetUrl(productUrlOrId);
+  const targetUrl = resolveProductTargetUrl(productUrlOrId);
   const cached = DETAIL_CACHE.get(targetUrl);
   if (!options.forceRefresh && cached && cached.expiresAt > Date.now()) {
     return { ...cached.data, fromCache: true };
   }
 
+  return loadProduct(targetUrl, () => readProduct(targetUrl));
+}
+
+async function readProduct(targetUrl: string): Promise<AkakceProductDetails> {
   const res = await fetchAkakce(targetUrl, {
     headers: BROWSER_HEADERS,
     signal: AbortSignal.timeout(14000),
@@ -1007,6 +1025,7 @@ export async function getAkakceProductDetails(
       const stockText = decodeHtml(
         li.match(/<span[^>]*class=["'](?:[^"']*\s)?stock_v8(?:\s[^"']*)?["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? '',
       );
+      if (/\b(?:stok(?:ta)? yok|tukendi|0 adet|stok disi)\b/.test(normalizeTr(stockText))) return;
       const shippingEta = decodeHtml(
         li.match(/<span[^>]*class=["'](?:[^"']*\s)?sd_v8(?:\s[^"']*)?["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? '',
       );
@@ -1020,7 +1039,8 @@ export async function getAkakceProductDetails(
       const vText = decodeHtml(vSpan.split(/<span\b/i)[0]).replace(/^\/+/, '').trim();
       const marketplace = imgAlt || vText.split('/')[0] || 'Mağaza';
 
-      const shippingTry = /ücretsiz/i.test(shippingInfo) ? 0 : /\d/.test(shippingInfo) ? parseTurkishTry(shippingInfo) : undefined;
+      const fee = shippingInfo.match(/(?:[-−]?\s*[\d.]+(?:,\d{1,2})?)\s*(?:TL|₺)/i)?.[0];
+      const shippingTry = /ücretsiz/i.test(shippingInfo) ? 0 : fee ? parseTurkishTry(fee) || undefined : undefined;
       fallback.push({
         shippingTry,
         totalTry: shippingTry === undefined ? undefined : Math.round((priceTry + shippingTry) * 100) / 100,
@@ -1060,7 +1080,7 @@ export async function getAkakceProductDetails(
       if (tds.length < 4) continue;
       const date = decodeHtml(tds[0][1]);
       const lowestPriceTry = parseTurkishTry(decodeHtml(tds[1][1]));
-      const changeTry = parseTurkishTry(decodeHtml(tds[2][1]));
+      const changeTry = parseTurkishTry(decodeHtml(tds[2][1]).replace(/[-−]/g, ''));
       const pctRaw = decodeHtml(tds[3][1]).replace('%', '').replace(',', '.');
       const changePct = parseFloat(pctRaw);
       const isDown = tds[2][1].includes('green') || tds[3][1].includes('green');
@@ -1180,6 +1200,9 @@ export async function getAkakceProductDetails(
     coverage.excludedOfferCount = offers.length - relevant.length;
     coverage.offers = relevant;
     relevant.forEach((o, i) => { o.rank = i + 1; o.isCheapest = i === 0; });
+    coverage.warnings = coverage.warnings.filter(w => w !== 'PRICE_MISMATCH');
+    if (relevant.length && coverage.lowestMarketPriceTry !== null &&
+        relevant.every(o => o.priceTry > coverage.lowestMarketPriceTry!)) coverage.warnings.push('PRICE_MISMATCH');
     if (!relevant.length) coverage.warnings.push(coverage.marketPrices.length ? 'MARKET_PRICE_ONLY' : 'NO_OFFERS');
   }
   const prices = relevant.map((o) => o.priceTry).filter((p) => p > 0);
@@ -1216,7 +1239,8 @@ export async function getAkakceProductDetails(
   };
 
   if (!coverage.expansionError) {
-    DETAIL_CACHE.set(targetUrl, { expiresAt: Date.now() + CACHE_TTL_MS, data: details });
+    const entry = { expiresAt: Date.now() + CACHE_TTL_MS, data: details };
+    DETAIL_CACHE.set(finalUrl, entry);
   }
 
   return details;

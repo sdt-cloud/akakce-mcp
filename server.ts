@@ -6,13 +6,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { getAkakceCacheSummary } from './src/mcp/akakceClient.ts';
 import { getAktuelCacheSummary } from './src/mcp/aktuelClient.ts';
-import {
-  executeMcpTool,
-  listMcpResources,
-  listMcpTools,
-  readMcpResource,
-} from './src/mcp/tools.ts';
-import type { JsonRpcRequest, JsonRpcResponse } from './src/mcp/types.ts';
+import { listMcpResources, listMcpTools } from './src/mcp/tools.ts';
+import { dispatch } from './src/mcp/dispatch.ts';
 import {
   BrochureVisionError,
   locateProductsInBrochure,
@@ -26,7 +21,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const SERVER_STARTED_AT = Date.now();
-const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
+
 const MAX_BROCHURE_PAGES = 40;
 const MAX_CANDIDATES = 300;
 
@@ -177,141 +172,9 @@ async function startServer() {
   });
 
   app.post('/mcp', mcpLimiter, async (req, res) => {
-    const body = req.body as Partial<JsonRpcRequest> | undefined;
-
-    if (!body || body.jsonrpc !== '2.0' || typeof body.method !== 'string') {
-      const errResp: JsonRpcResponse = {
-        jsonrpc: '2.0',
-        id: body?.id ?? null,
-        error: {
-          code: -32600,
-          message: 'Geçersiz JSON-RPC 2.0 isteği. { jsonrpc: "2.0", id, method } bekleniyor.',
-        },
-      };
-      res.status(400).json(errResp);
-      return;
-    }
-
-    const id = body.id ?? null;
-    const params = (body.params ?? {}) as Record<string, unknown>;
-
-    try {
-      if (body.method === 'initialize') {
-        const requested = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
-        res.json({
-          jsonrpc: '2.0',
-          id,
-          result: {
-            protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0],
-            capabilities: {
-              tools: { listChanged: false },
-              resources: { subscribe: false, listChanged: false },
-            },
-            serverInfo: {
-              name: 'akakce-mcp',
-              version: '1.0.0',
-            },
-          },
-        });
-        return;
-      }
-
-      // JSON-RPC bildirimleri (id'siz, notifications/*) yanıt gövdesi almaz:
-      // MCP Streamable HTTP spesifikasyonuna göre 202 Accepted dönülür.
-      if (body.method.startsWith('notifications/') || body.id === undefined) {
-        res.status(202).end();
-        return;
-      }
-
-      if (body.method === 'ping') {
-        res.json({ jsonrpc: '2.0', id, result: {} });
-        return;
-      }
-
-      if (body.method === 'tools/list') {
-        res.json({
-          jsonrpc: '2.0',
-          id,
-          result: {
-            tools: listMcpTools(),
-          },
-        });
-        return;
-      }
-
-      if (body.method === 'tools/call') {
-        const toolName = typeof params.name === 'string' ? params.name : '';
-        const toolArgs =
-          params.arguments && typeof params.arguments === 'object'
-            ? (params.arguments as Record<string, unknown>)
-            : {};
-
-        if (!toolName) {
-          res.status(400).json({
-            jsonrpc: '2.0',
-            id,
-            error: { code: -32602, message: 'Eksik zorunlu parametre: params.name' },
-          });
-          return;
-        }
-
-        const result = await executeMcpTool(toolName, toolArgs);
-        res.json({
-          jsonrpc: '2.0',
-          id,
-          result,
-        });
-        return;
-      }
-
-      if (body.method === 'resources/list') {
-        res.json({
-          jsonrpc: '2.0',
-          id,
-          result: {
-            resources: listMcpResources(),
-          },
-        });
-        return;
-      }
-
-      if (body.method === 'resources/read') {
-        const uri = typeof params.uri === 'string' ? params.uri : '';
-        if (!uri) {
-          res.status(400).json({
-            jsonrpc: '2.0',
-            id,
-            error: { code: -32602, message: 'Eksik zorunlu parametre: params.uri' },
-          });
-          return;
-        }
-        const resourceResult = await readMcpResource(uri);
-        res.json({
-          jsonrpc: '2.0',
-          id,
-          result: resourceResult,
-        });
-        return;
-      }
-
-      res.status(404).json({
-        jsonrpc: '2.0',
-        id,
-        error: {
-          code: -32601,
-          message: `Yöntem bulunamadı: ${body.method}`,
-        },
-      });
-    } catch (err) {
-      res.status(500).json({
-        jsonrpc: '2.0',
-        id,
-        error: {
-          code: -32603,
-          message: err instanceof Error ? err.message : 'Sunucu hatası',
-        },
-      });
-    }
+    const { status, data } = await dispatch(req.body, req.headers['mcp-protocol-version']);
+    if (data) res.status(status).json(data);
+    else res.status(status).end();
   });
 
   if (process.env.NODE_ENV !== 'production') {

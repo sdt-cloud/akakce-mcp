@@ -94,7 +94,7 @@ function readMarket(html: string, warnings: AkakceWarningCode[]): MarketPrice[] 
   const list = html.match(/<ul\b[^>]*\bid=["']MP_[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i)?.[1] ?? '';
   for (const [, li] of list.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
     const store = li.match(/<img\b[^>]*\balt=["']([^"']+)["']/i)?.[1]?.replace(/&amp;/g, '&');
-    const price = li.replace(/<[^>]+>/g, '').match(/([\d.]+(?:,\d+)?)\s*TL/i)?.[1];
+    const price = li.replace(/<[^>]+>/g, '').match(/([-−]?[\d.]+(?:,\d+)?)\s*TL/i)?.[1];
     const priceTry = Number(price?.replace(/\./g, '').replace(',', '.'));
     if (store && priceTry > 0 && !prices.has(store)) {
       prices.set(store, { store, priceTry, stock: 'unknown', redirectable: !/\bnotRedirect\b/.test(li) });
@@ -151,7 +151,7 @@ export async function collectOffers(html: string, productId: string, fallback: A
     }
   }
   const offers = rows.size && rows.size >= fallback.length
-    ? [...rows.values()].filter(r => r.stock !== 0).map(toOffer) : fallback;
+    ? [...rows.values()].filter(r => r.stock == null || r.stock > 0).map(toOffer) : fallback;
   offers.sort((a, b) => (a.totalTry ?? a.priceTry) - (b.totalTry ?? b.priceTry));
   offers.forEach((o, i) => { o.rank = i + 1; o.isCheapest = i === 0; });
   if ((reportedOfferCount !== null && reportedOfferCount > offers.length) || expansionError) warnings.push('PARTIAL_OFFERS');
@@ -159,7 +159,7 @@ export async function collectOffers(html: string, productId: string, fallback: A
     warnings.push('OFFER_COUNT_MISMATCH');
   }
   if (!offers.length) {
-    if (!marketPrices.length && !/fiyat bulunamadı|stokta yok/i.test(html) && reportedOfferCount !== 0) {
+    if (!marketPrices.length && !rows.size && !/fiyat bulunamadı|stok(?:ta)? yok|tükendi|\b0 adet|stok dışı/i.test(html) && reportedOfferCount !== 0) {
       throw new AkakceError(expansionError ?? 'PARSE_ERROR', 'Satıcı listesi okunamadı.');
     }
     warnings.push(marketPrices.length ? 'MARKET_PRICE_ONLY' : 'NO_OFFERS');
