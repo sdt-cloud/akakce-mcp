@@ -1,3 +1,6 @@
+import { AkakceError, classifyError } from './akakceErrors.ts';
+import { normalizeTr } from '../utils/aktuelSearch.ts';
+import type { AkakceProductDetails } from './types.ts';
 import {
   compareAktuelWithMarket,
   getAktuelBrochures,
@@ -146,12 +149,15 @@ const looseBool = z.preprocess(
   (v) => (v === 'true' ? true : v === 'false' ? false : v),
   z.boolean(),
 );
-const intIn = (min: number, max: number) => z.coerce.number().int().transform((n) => Math.min(max, Math.max(min, n)));
+const intIn = (min: number, max: number) => z.union([
+  z.number(), z.string().trim().regex(/^-?\d+$/).transform(Number),
+]).pipe(z.number().int()).transform((n) => Math.min(max, Math.max(min, n)));
 const market = z.enum(MARKETS).default('hepsi');
 
 const akakceSort = z.enum(['popularity', 'lowest_price', 'highest_price']).default('popularity');
 const productRef = z.string().trim().min(1, 'productUrlOrId boş olamaz.').max(500);
 
+const sellerName = z.string().trim().min(1).max(100).refine(s => /[a-z0-9]/.test(normalizeTr(s)), 'Mağaza adı gerekli.');
 const TOOL_SCHEMAS = {
   akakce_search: z.object({
     query: z.string().trim().min(1, 'query boş olamaz.').max(200),
@@ -162,12 +168,19 @@ const TOOL_SCHEMAS = {
     startAkakcePage: intIn(1, 1000).default(1),
     forceRefresh: looseBool.default(false),
   }),
-  akakce_get_product_offers: z.object({ productUrlOrId: productRef, forceRefresh: looseBool.default(false) }),
+  akakce_get_product_offers: z.object({
+    productUrlOrId: productRef, forceRefresh: looseBool.default(false),
+    seller: sellerName.optional(),
+    offset: intIn(0, 10000).default(0), limit: intIn(1, 200).default(50),
+  }),
   akakce_get_price_history: z.object({ productUrlOrId: productRef, forceRefresh: looseBool.default(false) }),
   akakce_autocomplete: z.object({ query: z.string().trim().max(200).default('') }),
   akakce_compare_product_prices: z.object({
     query: z.string().trim().min(1, 'query boş olamaz.').max(200),
     topProducts: intIn(1, 5).default(3),
+    forceRefresh: looseBool.default(false),
+    seller: sellerName.optional(),
+    offerLimit: intIn(1, 100).default(16),
     sortBy: akakceSort,
   }),
   aktuel_bu_hafta: z.object({
@@ -200,7 +213,7 @@ const TOOL_SCHEMAS = {
   }),
   aktuel_liste_tara: z.object({
     items: z
-      .union([z.array(z.coerce.string()), z.string().transform((s) => s.split(','))])
+      .union([z.array(z.string()), z.string().transform((s) => s.split(','))])
       .transform((arr) => arr.map((x) => x.trim()).filter(Boolean))
       .pipe(z.array(z.string().max(200)).min(1, 'En az bir ürün gerekli.').max(50, 'En fazla 50 ürün taranabilir.')),
     market,
@@ -239,6 +252,32 @@ export function parseToolArgs<T extends ToolName>(toolName: T, args: unknown): z
   return result.data as z.output<(typeof TOOL_SCHEMAS)[T]>;
 }
 
+function selectOffers(d: AkakceProductDetails, seller?: string) {
+  const key = (s: string) => normalizeTr(s).replace(/[^a-z0-9]/g, '');
+  const term = seller ? key(seller) : '';
+  if (seller && !term) throw new AkakceError('INVALID_ARGUMENT', 'Mağaza adı gerekli.');
+  const matches = (name: string) => !term || key(name).includes(term);
+  const offers = seller ? d.offers.filter(o => matches(o.marketplace) || matches(o.sellerName))
+    .map((offer, i) => ({ ...offer, rank: i + 1, isCheapest: i === 0 })) : d.offers;
+  const marketPrices = d.marketPrices.filter(p => matches(p.store));
+  const prices = offers.map(o => o.priceTry);
+  const warnings = d.warnings.filter(w => !seller || !['PRICE_MISMATCH', 'MARKET_PRICE_ONLY', 'NO_OFFERS'].includes(w));
+  if (seller && !offers.length) warnings.push(marketPrices.length ? 'MARKET_PRICE_ONLY' : 'NO_OFFERS');
+  if (seller && offers.length && marketPrices.length && marketPrices[0].priceTry < Math.min(...prices)) {
+    warnings.push('PRICE_MISMATCH');
+  }
+  return {
+    offers, marketPrices,
+    lowestPriceTry: prices.length ? Math.min(...prices) : null,
+    highestListedPriceTry: prices.length ? Math.max(...prices) : null,
+    lowestMarketPriceTry: marketPrices[0]?.priceTry ?? null,
+    cheapestOffer: offers[0] ?? null,
+    offerCount: offers.length, fetchedOfferCount: d.offerCount,
+    reportedOfferCount: d.reportedOfferCount, excludedOfferCount: d.excludedOfferCount,
+    expansionError: d.expansionError, warnings,
+  };
+}
+
 function ok(tool: string, data: object) {
   const payload = { tool, ...data };
   return {
@@ -262,22 +301,16 @@ export async function executeMcpTool(
         return ok(toolName, await searchAkakce(a));
       }
       case 'akakce_get_product_offers': {
-        const { productUrlOrId, forceRefresh } = parseToolArgs(toolName, args);
+        const { productUrlOrId, forceRefresh, seller, offset, limit } = parseToolArgs(toolName, args);
         const d = await getAkakceProductDetails(productUrlOrId, { forceRefresh });
+        const selection = selectOffers(d, seller);
         return ok(toolName, {
-          productId: d.productId,
-          title: d.title,
-          category: d.category,
-          akakceUrl: d.akakceUrl,
-          imageUrl: d.imageUrl,
-          lowestPriceTry: d.lowestPriceTry,
-          highestListedPriceTry: d.highestListedPriceTry,
-          offerCount: d.offerCount,
-          ratingValue: d.ratingValue,
-          ratingCount: d.ratingCount,
-          fromCache: d.fromCache,
-          fetchedAt: d.fetchedAt,
-          offers: d.offers,
+          productId: d.productId, title: d.title, category: d.category, akakceUrl: d.akakceUrl,
+          imageUrl: d.imageUrl, ratingValue: d.ratingValue, ratingCount: d.ratingCount,
+          fromCache: d.fromCache, fetchedAt: d.fetchedAt,
+          ...selection, seller, offset, limit,
+          nextOffset: offset + limit < selection.offerCount ? offset + limit : null,
+          offers: selection.offers.slice(offset, offset + limit),
           specs: d.specs,
           variants: d.variants,
           similarProducts: d.similarProducts,
@@ -291,9 +324,10 @@ export async function executeMcpTool(
           productId: d.productId,
           title: d.title,
           akakceUrl: d.akakceUrl,
+          warnings: d.warnings, expansionError: d.expansionError,
           currentLowestTry: d.lowestPriceTry,
-          minRecordedTry: prices.length > 0 ? Math.min(...prices) : d.lowestPriceTry,
-          maxRecordedTry: prices.length > 0 ? Math.max(...prices) : d.lowestPriceTry,
+          minRecordedTry: prices.length > 0 ? Math.min(...prices) : null,
+          maxRecordedTry: prices.length > 0 ? Math.max(...prices) : null,
           historyCount: d.priceHistory.length,
           fromCache: d.fromCache,
           fetchedAt: d.fetchedAt,
@@ -305,22 +339,26 @@ export async function executeMcpTool(
         return ok(toolName, await autocompleteAkakce(query));
       }
       case 'akakce_compare_product_prices': {
-        const { query, topProducts, sortBy } = parseToolArgs(toolName, args);
-        const search = await searchAkakce({ query, sortBy, limit: Math.max(12, topProducts * 3) });
+        const { query, topProducts, sortBy, seller, offerLimit, forceRefresh } = parseToolArgs(toolName, args);
+        const search = await searchAkakce({ query, sortBy, forceRefresh, limit: Math.max(12, topProducts * 3) });
         const comparable = search.products.filter((p) => p.hasDetailPage).slice(0, topProducts);
         const items = await Promise.all(
           comparable.map(async (prod) => {
             try {
-              const detail = await getAkakceProductDetails(prod.akakceUrl);
+              const detail = await getAkakceProductDetails(prod.akakceUrl, { forceRefresh });
+              const { offers, ...summary } = selectOffers(detail, seller);
+              if (!seller && detail.lowestPriceTry !== prod.lowestPriceTry && !summary.warnings.includes('PRICE_MISMATCH')) {
+                summary.warnings.push('PRICE_MISMATCH');
+              }
               return {
-                productId: prod.productId,
-                title: detail.title || prod.title,
-                akakceUrl: prod.akakceUrl,
-                imageUrl: prod.imageUrl,
-                lowestPriceTry: detail.lowestPriceTry || prod.lowestPriceTry,
-                offerCount: detail.offerCount || prod.offerCount,
-                cheapestOffer: detail.offers[0] ?? null,
-                topOffers: detail.offers.slice(0, 5),
+                productId: prod.productId, title: detail.title || prod.title,
+                akakceUrl: prod.akakceUrl, imageUrl: prod.imageUrl,
+                ...summary, searchLowestPriceTry: prod.lowestPriceTry,
+                topOffers: offers.slice(0, offerLimit),
+                nextOffset: offers.length > offerLimit ? offerLimit : null,
+                // Keep every seller discoverable even when the detailed preview is truncated.
+                sellers: [...new Set(offers.map(o => o.marketplace === o.sellerName
+                  ? o.marketplace : o.marketplace + '/' + o.sellerName))],
               };
             } catch (err) {
               return {
@@ -328,8 +366,8 @@ export async function executeMcpTool(
                 title: prod.title,
                 akakceUrl: prod.akakceUrl,
                 imageUrl: prod.imageUrl,
-                lowestPriceTry: prod.lowestPriceTry,
-                offerCount: prod.offerCount,
+                searchLowestPriceTry: prod.lowestPriceTry,
+                lowestPriceTry: null, offerCount: 0, error_code: classifyError(err),
                 cheapestOffer: null,
                 topOffers: [],
                 error: err instanceof Error ? err.message : 'Detay alınamadı',
@@ -337,7 +375,14 @@ export async function executeMcpTool(
             }
           }),
         );
-        return ok(toolName, { query, searchUrl: search.searchUrl, comparedCount: items.length, items });
+        const failures = items.filter(item => item.error_code);
+        const allFailed = failures.length > 0 && failures.length === items.length;
+        const result = ok(toolName, {
+          query, seller, excludedCount: search.excludedCount, warnings: search.warnings, searchUrl: search.searchUrl,
+          comparedCount: items.length - failures.length, failedCount: failures.length, items,
+          ...(allFailed ? { error_code: failures[0].error_code, error: 'Karşılaştırma için teklifler alınamadı.' } : {}),
+        });
+        return allFailed ? { ...result, isError: true } : result;
       }
       case 'aktuel_bu_hafta': {
         const a = parseToolArgs(toolName, args);
@@ -368,7 +413,7 @@ export async function executeMcpTool(
         return ok(toolName, await compareAktuelWithMarket(a));
       }
       default: {
-        const unknownPayload = { error: `Bilinmeyen MCP aracı: ${toolName}` };
+        const unknownPayload = { error_code: 'UNKNOWN_TOOL', error: `Bilinmeyen MCP aracı: ${toolName}` };
         return {
           isError: true,
           content: [{ type: 'text', text: JSON.stringify(unknownPayload, null, 2) }],
@@ -379,7 +424,9 @@ export async function executeMcpTool(
   } catch (err) {
     const errorPayload: Record<string, unknown> = {
       tool: toolName,
-      error: err instanceof Error ? err.message : 'Aktüel MCP araç hatası',
+      error: err instanceof Error ? err.message : 'MCP araç hatası',
+      error_code: err instanceof ToolArgumentError ? 'INVALID_ARGUMENT' : classifyError(err),
+      ...(err instanceof AkakceError && err.status ? { httpStatus: err.status } : {}),
     };
     if (err instanceof ToolArgumentError) errorPayload.issues = err.issues;
     return {

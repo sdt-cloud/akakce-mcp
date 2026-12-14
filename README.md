@@ -169,6 +169,48 @@ Resmi sunucu (`akakce-mcp.vercel.app`) Vercel'in GitHub entegrasyonuyla `main` d
 | `MCP_RATE_LIMIT_PER_MIN` | `60` | `/mcp` dakikalık istek sınırı |
 | `BROSUR_IZINLI_HOSTLAR` | — | Broşür görselleri için ek izinli alan adları (virgülle ayrılmış) |
 
+## Teklif kapsamı ve hata kodları
+
+Arama ve karşılaştırma, başlıktaki ürün türünü, modelini ve varsa kapasiteyi kontrol eder. Tekil ürün aramalarında OEM paketleri, hazır sistemleri ve tanınan aksesuarları sayfalama öncesi eler. Örneğin RX9060XT araması 8 GB ve 16 GB kartları kapsar. RX 9060 XT 16 GB aramasında 8 GB sürümler elenir. Aksesuar veya hazır sistem istiyorsanız sorguda adını yazın.
+
+Aramada `excludedCount`, ayrıntıda `excludedOfferCount` elenen kayıt sayısını gösterir. Filtre, ürün başlığına ve mevcutsa kategoriye dayanır. Eksik veya hatalı ilan başlıkları yanlış eşleşmeye yol açabilir.
+
+Arama fiyatı Akakçe arama kartına aittir. Satın alma karşılaştırmasında ürün ayrıntısını da kontrol edin.
+
+- `akakce_get_product_offers` ilk sayfa ile Akakçe'nin ek tekliflerini teklif kimliğine göre birleştirir. Ürün başına en fazla iki ek liste isteği yapar. İkinci istekte eksik pazaryerlerine toplu filtre uygular.
+- `offers` satıcı tekliflerini, `marketPrices` ise stok durumu doğrulanamayan piyasa fiyatlarını döndürür. Bir mağazanın pazaryerindeki satışı kendi sitesindeki fiyattan farklı olabilir.
+- `offerCount` filtreye uyan, `fetchedOfferCount` okunan, `reportedOfferCount` kaynağın bildirdiği teklif sayısıdır. `limit` varsayılan 50, üst sınır 200'dür. `nextOffset` sayıysa sonraki çağrıda aynı ürün ve filtreyle `offset` olarak kullanın. `null` okunan satırların sonunu gösterir. Kaynak toplamının tamamına ulaşılacağı garanti edilmez.
+- `lowestPriceTry` kargo hariç en düşük teklif fiyatıdır. Teklif yoksa `null` döner. `cheapestOffer` sıralamasında bilinen kargo bedeli hesaba katılır. Kargo bilinmiyorsa `totalTry` verilmez. `lowestMarketPriceTry` ayrı gösterilir.
+- `seller` hem platformu hem satıcıyı arar. `akakce_compare_product_prices` içinde `offerLimit` varsayılan 16, üst sınır 100'dür. `sellers` önizlemenin dışında kalan satıcı adlarını da içerir. `searchLowestPriceTry` filtresiz arama fiyatını korur.
+- `akakce_search` her `fetchAll` çağrısında en fazla 16 kaynak sayfası işler. `nextAkakcePage` doluysa `fetchAll=true` ile `startAkakcePage` olarak gönderin. `fetchedAll=true` ancak son blok tamamlandığında döner. `PARTIAL_SEARCH` varsa sonuçlar eksik olabilir.
+- `akakce_compare_product_prices` başarıyla incelenen ürünleri `comparedCount`, okunamayanları `failedCount` ile bildirir. Tüm ayrıntılar başarısızsa araç hata döndürür. Geçmiş yoksa `minRecordedTry` ve `maxRecordedTry` alanları boş kalır.
+
+Örnek mağaza sorgusu (`akakce_get_product_offers`)
+
+~~~json
+{"productUrlOrId":"52807809","seller":"Vatan Bilgisayar","forceRefresh":true}
+~~~
+
+Başarısız araç çağrılarında `isError` ve `error_code` döner. Bir ürünün ayrıntısı alınamazsa karşılaştırmada o üründe `error_code` bulunur. Devam isteği başarısız olduğunda alınabilen satırlar korunur ve `expansionError` döner.
+
+| Hata kodu | Anlamı |
+|---|---|
+| `INVALID_ARGUMENT`, `UNKNOWN_TOOL` | Parametre veya araç adı hatalı. |
+| `PRODUCT_NOT_FOUND`, `PRODUCT_MISMATCH` | Kayıt bulunamadı veya ürün kimliği değişti. |
+| `RATE_LIMITED`, `UPSTREAM_BLOCKED` | Kaynak istekleri sınırlandırdı veya doğrulama istedi. |
+| `UPSTREAM_TIMEOUT`, `NETWORK_ERROR`, `UPSTREAM_HTTP_ERROR` | Zaman aşımı, bağlantı veya HTTP hatası. |
+| `PARSE_ERROR`, `INTERNAL_ERROR` | Veri okunamadı veya beklenmedik bir hata oluştu. |
+
+| `warnings` içindeki kod | Anlamı |
+|---|---|
+| `MODEL_NOT_FOUND` | Aranan model kodu doğrulanamadı. Alakasız öneriler elendi. |
+| `PARTIAL_SEARCH`, `PARTIAL_OFFERS` | Aramanın veya satıcıların bir bölümü alınamadı. |
+| `OFFER_EXPANSION_FAILED` | Ek liste alınamadı. `expansionError` ayrıntıyı verir. |
+| `OFFER_COUNT_MISMATCH` | Kaynak toplamı ile liste boyutu veya iki kaynak sayımı çelişiyor. |
+| `NO_OFFERS`, `MARKET_PRICE_ONLY` | Eşleşen satıcı teklifi yok veya yalnız piyasa fiyatı var. |
+| `PRICE_MISMATCH` | Piyasa fiyatı tekliflerden düşük veya karşılaştırma fiyatı aramadan farklı. |
+| `MARKET_PARSE_ERROR` | Piyasa fiyatları tam okunamadı. |
+
 ## Güvenlik
 
 - **Akakçe istekleri** yalnızca `https://akakce.com`, `www.akakce.com` ve `api6.akakce.com` adreslerine gider. Yönlendirmeler her adımda denetlenir.

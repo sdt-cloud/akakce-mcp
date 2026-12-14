@@ -1,3 +1,5 @@
+import type { AkakceErrorCode, AkakceWarningCode } from './akakceErrors.ts';
+
 export type AkakceSortBy = 'popularity' | 'lowest_price' | 'highest_price';
 
 export interface AkakceSearchProduct {
@@ -16,6 +18,9 @@ export interface AkakceSearchProduct {
 }
 
 export interface AkakceSearchResponse {
+  warnings: AkakceWarningCode[];
+  priceSource: 'search';
+  excludedCount: number;
   query: string;
   normalizedQuery?: string;
   appliedSynonyms?: string[];
@@ -39,7 +44,18 @@ export interface AkakceSearchResponse {
   products: AkakceSearchProduct[];
 }
 
+export interface MarketPrice {
+  store: string;
+  priceTry: number;
+  stock: 'unknown';
+  redirectable: boolean;
+}
+
 export interface AkakceSellerOffer {
+  offerId?: string;
+  variantProductId?: string;
+  shippingTry?: number;
+  totalTry?: number;
   rank: number;
   isCheapest: boolean;
   marketplace: string;
@@ -70,7 +86,7 @@ export interface AkakceProductVariant {
   color: string;
   akakceUrl: string;
   priceTry: number | null;
-  inStock: boolean;
+  inStock: boolean | null;
 }
 
 export interface AkakceProductSpec {
@@ -85,8 +101,14 @@ export interface AkakceProductDetails {
   description: string;
   akakceUrl: string;
   imageUrl: string;
-  lowestPriceTry: number;
-  highestListedPriceTry: number;
+  lowestPriceTry: number | null;
+  highestListedPriceTry: number | null;
+  marketPrices: MarketPrice[];
+  lowestMarketPriceTry: number | null;
+  reportedOfferCount: number | null;
+  excludedOfferCount: number;
+  warnings: AkakceWarningCode[];
+  expansionError?: AkakceErrorCode;
   offerCount: number;
   ratingValue: number | null;
   ratingCount: number | null;
