@@ -1,3 +1,5 @@
+import { readText, upstreamFetch } from './upstream.ts';
+import { AkakceError, upstreamError } from './akakceErrors.ts';
 import { searchAkakce } from './akakceClient.ts';
 import {
   classifyAktuelCategory,
@@ -188,15 +190,24 @@ function makeProductId(market: MarketId, campaignKey: string, title: string, pri
   return `${base}-${Math.round(price * 100)}`;
 }
 
-async function fetchHtml(url: string, timeoutMs = 12000): Promise<string> {
-  const res = await fetch(url, {
-    headers: BROWSER_HEADERS,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} (${url})`);
+const catalogHosts = new Set(['www.bim.com.tr', 'bim.com.tr', 'www.sokmarket.com.tr',
+  'sokmarket.com.tr', 'aktuel-urunler.com', 'www.aktuel-urunler.com']);
+
+async function fetchHtml(input: string, timeoutMs = 12000): Promise<string> {
+  let url = new URL(input);
+  const signal = AbortSignal.timeout(timeoutMs);
+  for (let redirects = 0; redirects <= 4; redirects++) {
+    if (!catalogHosts.has(url.hostname) || url.protocol !== 'https:' || url.port || url.username || url.password) {
+      throw new AkakceError('UPSTREAM_HTTP_ERROR', 'Geçersiz katalog adresi.');
+    }
+    const res = await upstreamFetch(url, { headers: BROWSER_HEADERS, signal });
+    const location = res.headers.get('location');
+    if (res.ok) return readText(res);
+    await res.body?.cancel();
+    if (!location || ![301, 302, 303, 307, 308].includes(res.status)) throw upstreamError(res.status);
+    url = new URL(location, url);
   }
-  return res.text();
+  throw new AkakceError('UPSTREAM_HTTP_ERROR', 'Katalog yönlendirme sınırı aşıldı.');
 }
 
 // ============================================================================
@@ -261,7 +272,7 @@ async function fetchBimCatalog(): Promise<MarketCatalogSnapshot> {
 
   for (const res of pageResults) {
     if (res.status !== 'fulfilled') {
-      warnings.push(`BİM sekme hatası: ${res.reason instanceof Error ? res.reason.message : 'Bilinmeyen hata'}`);
+      warnings.push('BİM sekme hatası.');
       continue;
     }
 
@@ -415,7 +426,7 @@ async function fetchBimCatalog(): Promise<MarketCatalogSnapshot> {
       });
     }
   } catch (err) {
-    warnings.push(`BİM afiş görselleri alınamadı: ${err instanceof Error ? err.message : 'Hata'}`);
+    warnings.push('BİM afiş görselleri alınamadı.');
   }
 
   return {
@@ -563,7 +574,7 @@ async function fetchA101Catalog(): Promise<MarketCatalogSnapshot> {
 
   for (const res of postResults) {
     if (res.status !== 'fulfilled') {
-      warnings.push(`A101 katalog hatası: ${res.reason instanceof Error ? res.reason.message : 'Hata'}`);
+      warnings.push('A101 katalog hatası.');
       continue;
     }
     const parsed = res.value;
@@ -760,7 +771,7 @@ async function fetchSokCatalog(): Promise<MarketCatalogSnapshot> {
       });
     }
   } else {
-    warnings.push(`ŞOK broşür arşivi alınamadı: ${idxRes.reason instanceof Error ? idxRes.reason.message : 'Hata'}`);
+    warnings.push('ŞOK broşür arşivi alınamadı.');
   }
 
   // 2) Parse official sokmarket.com.tr Haftanın Fırsatları
@@ -792,7 +803,7 @@ async function fetchSokCatalog(): Promise<MarketCatalogSnapshot> {
       });
     }
   } else {
-    warnings.push(`ŞOK Haftanın Fırsatları alınamadı: ${hfRes.reason instanceof Error ? hfRes.reason.message : 'Hata'}`);
+    warnings.push('ŞOK Haftanın Fırsatları alınamadı.');
   }
 
   // 3) Parse official sokmarket.com.tr/ekstra (top 30)
@@ -824,7 +835,7 @@ async function fetchSokCatalog(): Promise<MarketCatalogSnapshot> {
       });
     }
   } else {
-    warnings.push(`ŞOK Ekstra alınamadı: ${ekstraRes.reason instanceof Error ? ekstraRes.reason.message : 'Hata'}`);
+    warnings.push('ŞOK Ekstra alınamadı.');
   }
 
   return {
@@ -854,7 +865,7 @@ export async function getMarketCatalog(
   }
 
   const pending = IN_FLIGHT_MARKET.get(market);
-  if (pending && !forceRefresh) {
+  if (pending) {
     return pending;
   }
 

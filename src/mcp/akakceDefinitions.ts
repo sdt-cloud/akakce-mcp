@@ -152,10 +152,4 @@ export const AKAKCE_MCP_RESOURCES: McpResourceDefinition[] = [
     description: 'Bağlı canlı Akakçe uç noktaları ve desteklenen MCP araç sözleşmesi.',
     mimeType: 'application/json',
   },
-  {
-    uri: 'mcp://akakce/cache/recent',
-    name: 'Son Sorgulanan Akakçe Ürünleri',
-    description: 'Bu oturumda Akakçe.com üzerinden canlı çekilen son ürün kimlikleri ve URL önbelleği.',
-    mimeType: 'application/json',
-  },
 ];
