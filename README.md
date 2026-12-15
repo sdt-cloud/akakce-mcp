@@ -5,62 +5,77 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6)
 ![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-green)
 
-**Akakçe.com üzerinde canlı ürün araması** yapan, satıcı fiyatlarını karşılaştıran ve fiyat geçmişini getiren bir **Model Context Protocol (MCP)** sunucusu. Claude, ChatGPT ve Gemini'ye birkaç adımda eklenir, hesap veya API anahtarı gerekmez. Ek olarak **BİM, A101 ve ŞOK** haftalık aktüel kataloglarını da sorgulayabilir.
+**Akakçe MCP** ile ChatGPT, Claude veya Gemini üzerinden ürün arayabilir, mağaza tekliflerini karşılaştırabilir ve fiyat geçmişini inceleyebilirsiniz. BİM, A101 ve ŞOK aktüel katalogları da dahildir.
 
-> **Önemli:** Bu proje Akakçe.com, BİM, A101 veya ŞOK ile hiçbir resmi bağı, ortaklığı veya onayı olmayan, yalnızca eğitim ve kişisel fiyat araştırması amacıyla geliştirilmiş **resmi olmayan (unofficial)** bir projedir.
+<a id="hızlı-kurulum"></a>
 
-## Hızlı kurulum
+## Yapay zekâya bağlanın
 
-Kurulum gerektirmeyen uzak MCP sunucusunun adresi:
+Aşağıdaki **MCP sunucu adresini** kopyalayın ve kullandığınız uygulamayı seçin. Bilgisayarınıza kurulum yapmanız gerekmez.
 
 ```text
 https://akakce-mcp.vercel.app/mcp
 ```
 
-Aşağıdaki adımlarda bu adresi kopyalayıp yapıştırmanız yeterli. Kimlik doğrulama sorulursa **kimlik doğrulama yok** seçeneğini seçin, Client ID ve Client Secret alanlarını boş bırakın.
+[ChatGPT](#chatgpt) · [Claude](#claude) · [Gemini](#gemini) · [Gemini CLI](#gemini-cli) · [Örnek sorgular](#örnek-sorgular)
 
-### Claude
+| Bağlantı ayarı | Girilecek değer |
+| --- | --- |
+| Ad | Akakçe MCP |
+| Bağlantı türü | Streamable HTTP |
+| Kimlik doğrulama | Yok. API anahtarı, Client ID veya Client Secret gerekmez. |
 
-1. [claude.ai](https://claude.ai) adresinde **Customize → Connectors** bölümünü açın.
-2. **+ Add → Custom → Web** seçeneğini seçin.
-3. Ad olarak **Akakçe MCP** girin, yukarıdaki adresi yapıştırın ve **Continue** seçeneğine basın.
-4. Kimlik doğrulama ekranı açılırsa **No sign in** seçip bağlayıcıyı ekleyin.
-5. Sohbet kutusundaki **+ → Connectors** menüsünden **Akakçe MCP**'yi açın.
-
-Claude Free planında bir özel bağlayıcı eklenebilir. Ayrıntılar için [Claude özel bağlayıcı rehberine](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) bakın.
+> Bu bağımsız proje Akakçe, BİM, A101 veya ŞOK ile resmî bir ortaklığa sahip değildir. Sunucu herkese açıktır. Arama metniniz fiyat sağlayıcısına iletildiği için sorguya kişisel bilgi eklemeyin.
 
 ### ChatGPT
 
-1. [chatgpt.com](https://chatgpt.com) adresinde **Plugins (Eklentiler) → + → Add custom MCP server** bölümünü açın.
-2. Ad olarak **Akakçe MCP**, bağlantı olarak yukarıdaki adresi girin. Kimlik doğrulama seçeneği varsa **No authentication** seçin.
-3. Uyarıyı inceleyip **Create as a plugin** ile devam edin. Araç listesinde `akakce_search` ve `akakce_get_product_offers` göründüğünü kontrol edin.
-4. Yeni bir sohbet açın, mesaj kutusuna **@** yazıp **Akakçe MCP**'yi seçin.
+1. [ChatGPT Eklentiler](https://chatgpt.com/plugins) sayfasında **+ → Add custom MCP server** seçeneğini açın.
+2. Adı **Akakçe MCP** olarak girin. **Connection** alanına yukarıdaki adresi yapıştırın ve **No authentication** seçin.
+3. Güvenlik uyarısını okuyun. Devam etmek istiyorsanız onay kutusunu işaretleyip **Create as a plugin** seçeneğine tıklayın.
+4. Yeni bir sohbette `@` yazıp **Akakçe MCP**’yi seçin ve [ilk sorgunuzu](#örnek-sorgular) gönderin.
 
-Menü adları hesap planına ve çalışma alanı izinlerine göre değişebilir. Ayrıntılar için [ChatGPT özel MCP rehberine](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) bakın.
+Ekleme seçeneğini göremiyorsanız [OpenAI’ın bağlantı ve çalışma alanı izinleri rehberini](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) kontrol edin.
+
+### Claude
+
+1. [Claude bağlayıcılarını](https://claude.ai/customize/connectors) açın. **+ Add → Add custom connector** seçeneğini seçin.
+2. Sunucu adresini yapıştırıp **Continue** düğmesine basın.
+3. Adı **Akakçe MCP**, oturum açma yöntemini **No sign-in** olarak doğrulayıp **Add** düğmesine basın.
+4. Sohbette **+ → Connectors** menüsünden **Akakçe MCP**’yi etkinleştirin.
+
+Claude Free planında bir özel bağlayıcı eklenebilir. Kurumsal hesaplar için [Claude’un özel bağlayıcı rehberine](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) bakın.
 
 ### Gemini
 
-1. Bilgisayardan [gemini.google.com](https://gemini.google.com) adresine kişisel Google hesabınızla girin.
-2. **Ayarlar ve yardım → Bağlı Uygulamalar** bölümünü açın. Alternatif yol: kenar çubuğunda **Özelleştir → Bağlayıcılar → + Özel**.
-3. **Özel uygulamalar** altında **Özel uygulama ekle**'ye tıklayın.
-4. **MCP Sunucu URL'si** alanına yukarıdaki adresi yapıştırın. **Gelişmiş ayarlar** (Client ID / Secret) boş kalsın, **İleri**'ye tıklayın.
-5. Güvenlik uyarısındaki onay kutusunu işaretleyip **Bağlan**'a tıklayın. Görünen ad olarak **Akakçe MCP** verin.
+[Google’ın yardım sayfasına](https://support.google.com/gemini/answer/17209137?hl=en) göre bu özellik şu anda ABD’de ve İngilizce olarak sunuluyor. Kullanmak için 18 yaşını doldurmuş olmanız, kişisel Google hesabınızla oturum açmanız ve geçmişi etkinleştirmeniz gerekiyor. Türkiye’de bu menü görünmeyebilir. Terminal kullanıyorsanız [Gemini CLI](#gemini-cli) adımlarını izleyebilirsiniz.
 
-Özel uygulamalar yalnızca web üzerinden eklenir, eklendikten sonra mobil uygulamada da kullanılabilir. Özelliğin hangi hesaplarda açık olduğunu [Gemini özel uygulamalar yardım sayfasından](https://support.google.com/gemini/answer/17209137) kontrol edebilirsiniz.
+1. Bilgisayarda [Gemini Bağlı Uygulamalar](https://gemini.google.com/apps) sayfasını açın.
+2. **Custom apps** bölümünde sunucu adresini ilgili alana yapıştırın. Daha önce uygulama eklediyseniz **Add a custom app** seçeneğine tıklayın.
+3. **Next** ile devam edin, izinleri inceleyin ve bağlantıyı tamamlayın. Sohbette `@` ile uygulamayı seçin.
 
-Gemini CLI kullanıyorsanız tek komut yeterli:
+### Gemini CLI
+
+[Gemini CLI](https://geminicli.com/docs/tools/mcp-server/) kuruluysa terminalde şu komutu çalıştırın.
 
 ```bash
 gemini mcp add --transport http akakce https://akakce-mcp.vercel.app/mcp
 ```
 
-### İlk sorgu
+<a id="ilk-sorgu"></a>
 
-> Akakçe MCP'yi kullanarak RX 9060 XT 16 GB modellerini ara. En ucuz üç modeli fiyat, satıcı, stok ve Akakçe ürün bağlantısıyla listele.
+### Örnek sorgular
 
-> Bu hafta BİM, A101 ve ŞOK aktüelinde airfryer var mı? En ucuzunu Akakçe'deki online fiyatla karşılaştır.
+> Akakçe MCP ile yalnızca RX 9060 XT 16 GB ekran kartlarını ara. OEM paketleri ve hazır sistemleri çıkar. En ucuz üç kartı satıcı, kargo ve ürün bağlantısıyla listele.
 
-`/mcp` adresi yapay zekâ istemcileri içindir. Tarayıcıda doğrudan açıldığında `405 Method Not Allowed` dönmesi normaldir.
+> TP-Link RE305 için Vatan Bilgisayar fiyatını kontrol et. Stok bilgisi olmayan piyasa fiyatını satış tekliflerinden ayrı göster.
+
+> Bu hafta BİM, A101 ve ŞOK kataloglarında airfryer var mı? En ucuzunu Akakçe’deki fiyatıyla karşılaştır.
+
+### Bağlantıyı kontrol edin
+
+- Sunucu **12 araç** sunar. Araç listesinde ürün araması için `akakce_search`, mağaza teklifleri için `akakce_get_product_offers` görünür.
+- Paylaşılan adresi tarayıcıda açtığınızda `405 Method Not Allowed` görebilirsiniz. Adresi uygulamanın MCP bağlantı alanına yapıştırın ve sondaki `/mcp` bölümünü koruyun.
+- `429` yanıtı alırsanız tekrar denemeden önce `Retry-After` süresini bekleyin. [Kullanım sınırlarını inceleyin](#bağlantıyı-paylaşırken).
 
 ## MCP araçları
 
@@ -68,11 +83,11 @@ gemini mcp add --transport http akakce https://akakce-mcp.vercel.app/mcp
 
 | Araç | Açıklama |
 | --- | --- |
-| `akakce_search` | Akakçe canlı ürün araması: en düşük fiyat, satıcı sayısı, ürün linki. Popülerlik / en ucuz / en pahalı sıralama, sayfalama ve `fetchAll` ile tüm sayfaları tarama |
-| `akakce_get_product_offers` | Bir ürünün tüm mağaza teklifleri (Hepsiburada, Trendyol, Amazon, n11, İdefix, PttAVM vb.), kargo, stok, varyantlar ve teknik özellikler |
+| `akakce_search` | Model, kapasite ve ürün türünü kontrol ederek arama yapar. İstenmeyen OEM paketlerini, hazır sistemleri ve tanınan aksesuarları eler. Fiyat veya popülerliğe göre sıralamayı ve sayfalamayı destekler. |
+| `akakce_get_product_offers` | Erişilebilen satıcı tekliflerini, kargo ve stok bilgilerini listeler. `seller` ile mağazayı filtreler. Stoku doğrulanamayan piyasa fiyatlarını ayrı gösterir. |
 | `akakce_get_price_history` | Akakçe fiyat geçmişi tablosu, kayıtlı en düşük ve en yüksek fiyat |
 | `akakce_autocomplete` | Akakçe anlık arama önerileri |
-| `akakce_compare_product_prices` | Aramadaki ilk N ürünün (en fazla 5) satıcı tekliflerini paralel karşılaştırır |
+| `akakce_compare_product_prices` | Ayrıntı sayfası bulunan en fazla 5 ürünün satıcı tekliflerini karşılaştırır. |
 
 ### BİM, A101 ve ŞOK aktüel
 
@@ -92,12 +107,12 @@ Tüm parametreler [zod](https://zod.dev) ile doğrulanır. Geçersiz bir değerd
 
 ## Kendi bilgisayarınızda çalıştırma
 
-Uzak sunucu yerine projeyi kendi bilgisayarınızda veya sunucunuzda çalıştırabilirsiniz. Node.js 20 veya üzeri gerekir.
+Uzak sunucu yerine projeyi kendi bilgisayarınızda veya sunucunuzda çalıştırabilirsiniz. Vite için Node.js 20 serisinde en az 20.19 veya Node.js 22.12 ve üzeri gerekir.
 
 ```bash
 git clone https://github.com/sdt-cloud/akakce-mcp.git
 cd akakce-mcp
-npm install
+npm ci
 cp .env.example .env   # isteğe bağlı ayarlar
 ```
 
@@ -152,7 +167,7 @@ vercel --prod
 
 Dağıtımdan sonra MCP adresiniz `https://<proje-adı>.vercel.app/mcp` olur.
 
-Resmi sunucu (`akakce-mcp.vercel.app`) Vercel'in GitHub entegrasyonuyla `main` dalına bağlıdır: `main`'e yapılan her push otomatik olarak üretime dağıtılır, pull request'ler için önizleme dağıtımı oluşturulur.
+Projenin paylaşılan sunucusu (`akakce-mcp.vercel.app`) GitHub üzerinden Vercel’e bağlıdır. Vercel, `main` dalına gönderilen değişiklikleri canlıya alır ve pull request’ler için önizleme oluşturur.
 
 ### Web konsolu
 
