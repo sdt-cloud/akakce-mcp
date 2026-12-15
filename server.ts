@@ -1,13 +1,12 @@
 import 'dotenv/config';
 import express from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getAkakceCacheSummary } from './src/mcp/akakceClient.ts';
 import { getAktuelCacheSummary } from './src/mcp/aktuelClient.ts';
 import { listMcpResources, listMcpTools } from './src/mcp/tools.ts';
-import { dispatch } from './src/mcp/dispatch.ts';
+import { beginRequest, localHostAllowed, runRequest } from './src/mcp/httpGuard.ts';
 import {
   BrochureVisionError,
   locateProductsInBrochure,
@@ -67,7 +66,31 @@ async function startServer() {
   if (process.env.TRUST_PROXY) {
     app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
   }
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    const { host, origin } = req.headers;
+    if (!localHostAllowed(host) || (origin !== undefined &&
+        origin !== 'https://' + host && !(localHostAllowed(host, '') && origin === 'http://' + host))) {
+      res.status(403).end();
+      return;
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+  });
+  app.post('/mcp', (req, res, next) => {
+    const client = beginRequest(req, res, ipKeyGenerator(req.ip || req.socket.remoteAddress || 'unknown'));
+    if (!client) return;
+    res.locals.client = client;
+    next();
+  }, express.json({ limit: '32kb', inflate: false, strict: false }), async (req, res) => {
+    await runRequest(req, res, res.locals.client);
+  });
   app.use(express.json({ limit: '256kb' }));
+  const parseError: express.ErrorRequestHandler = (err, _req, res, _next) => {
+    const status = err.status === 413 ? 413 : err.status === 415 ? 415 : 400;
+    res.status(status).json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Geçersiz istek gövdesi.' } });
+  };
+  app.use(parseError);
 
   // Gemini çağrısı yapan uç nokta pahalı: IP başına dakikada varsayılan 10 istek.
   const visionLimiter = rateLimit({
@@ -76,21 +99,6 @@ async function startServer() {
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { error: 'Çok fazla istek. Lütfen bir dakika sonra tekrar deneyin.', code: 'RATE_LIMITED' },
-  });
-
-  // MCP uç noktası dış sitelere istek atıyor: IP başına dakikada varsayılan 60 istek.
-  const mcpLimiter = rateLimit({
-    windowMs: 60_000,
-    limit: envInt('MCP_RATE_LIMIT_PER_MIN', 60),
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    handler: (req, res) => {
-      res.status(429).json({
-        jsonrpc: '2.0',
-        id: (req.body as { id?: unknown } | undefined)?.id ?? null,
-        error: { code: -32000, message: 'Çok fazla istek. Lütfen bir dakika sonra tekrar deneyin.' },
-      });
-    },
   });
 
   app.get('/api/health', (_req, res) => {
@@ -103,14 +111,18 @@ async function startServer() {
       toolsRegistered: listMcpTools().length,
       resourcesRegistered: listMcpResources().length,
       marketsCache: cache.markets,
-      akakceCache: getAkakceCacheSummary(),
-      parserWarnings: getRecentParserWarnings(),
+      parserWarningCount: getRecentParserWarnings().length,
       uptimeSeconds: Math.floor((Date.now() - SERVER_STARTED_AT) / 1000),
       checkedAt: new Date().toISOString(),
     });
   });
 
   app.post('/api/brochures/locate-products', visionLimiter, async (req, res) => {
+    if (!localHostAllowed(req.headers.host, '') || process.env.TRUST_PROXY ||
+        (process.env.HOST && !['localhost', '127.0.0.1', '::1'].includes(process.env.HOST))) {
+      res.status(403).json({ code: 'LOCAL_ONLY' });
+      return;
+    }
     const parsed = locateProductsSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({
@@ -146,11 +158,11 @@ async function startServer() {
       res.json(result);
     } catch (err) {
       if (err instanceof BrochureVisionError) {
-        res.status(err.statusCode).json({ error: err.message, code: err.code });
+        res.status(err.statusCode).json({ error: 'Broşür işlemi tamamlanamadı.', code: err.code });
         return;
       }
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'Broşür görseli analiz edilemedi.',
+        error: 'Broşür görseli analiz edilemedi.',
         code: 'GEMINI_API_ERROR',
       });
     }
@@ -171,12 +183,6 @@ async function startServer() {
     });
   });
 
-  app.post('/mcp', mcpLimiter, async (req, res) => {
-    const { status, data } = await dispatch(req.body, req.headers['mcp-protocol-version']);
-    if (data) res.status(status).json(data);
-    else res.status(status).end();
-  });
-
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -192,7 +198,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, process.env.HOST || '127.0.0.1', () => {
     console.log(`Akakce-MCP server listening on http://localhost:${PORT}`);
   });
 }

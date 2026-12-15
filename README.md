@@ -164,6 +164,8 @@ Resmi sunucu (`akakce-mcp.vercel.app`) Vercel'in GitHub entegrasyonuyla `main` d
 | --- | --- | --- |
 | `GEMINI_API_KEY` | — | Broşürde ürün konumlandırma için gerekli |
 | `PORT` | `3000` | HTTP portu |
+| `HOST` | `127.0.0.1` | Express dinleme adresi |
+| `APP_URL` | — | Express için izin verilen ek uygulama adresi |
 | `TRUST_PROXY` | — | Ters vekil arkasında gerçek istemci IP'si için (ör. `1`) |
 | `BROSUR_RATE_LIMIT_PER_MIN` | `10` | Broşür uç noktası dakikalık istek sınırı |
 | `MCP_RATE_LIMIT_PER_MIN` | `60` | `/mcp` dakikalık istek sınırı |
@@ -215,9 +217,25 @@ Başarısız araç çağrılarında `isError` ve `error_code` döner. Bir ürün
 
 - **Akakçe istekleri** yalnızca `https://akakce.com`, `www.akakce.com` ve `api6.akakce.com` adreslerine gider. Yönlendirmeler her adımda denetlenir.
 - **Broşür görselleri** yalnızca izinli market alan adlarından indirilir. İç ağ adreslerine çözülen alan adları hem doğrulama anında hem bağlantı anında (DNS sabitleme) reddedilir. Görseller en fazla 8 MB olabilir.
-- **Hız sınırı:** IP başına dakikada broşür uç noktası için 10, `/mcp` için 60 istek.
-- **Sınırlı önbellek:** Tüm önbellekler boyut sınırlı LRU yapısındadır, süresi dolan kayıtlar temizlenir.
-- **Ayrıştırıcı sağlığı:** Site yapısı değişip sonuç çıkmazsa uyarı yazılır ve `GET /api/health` yanıtında `parserWarnings` olarak görünür.
+- **Gizlilik** için ortak ürün geçmişi MCP kaynaklarından kaldırıldı. Sağlık yanıtı yalnızca ayrıştırma uyarılarının sayısını gösterir. Arama sorgusu bu uyarılara yazılmaz.
+- **Yerel kullanım** için Express varsayılan olarak yalnızca bu bilgisayarda dinler. Ücretli broşür görsel analizi yerel kullanıma ayrılmıştır ve ters vekil yapılandırıldığında kapatılır. Vercel MCP işlevi bu analizi sunmaz.
+
+### Bağlantıyı paylaşırken
+
+`/mcp` herkese açık, salt okunur bir hizmettir. Bağlantıya sahip olan herkes araçları kullanabilir. Arama metni ilgili fiyat sağlayıcısına iletilir. Sorgulara kişisel bilgi veya erişim anahtarı yazmayın. Araçlardan gelen mağaza metinlerini veri olarak değerlendirin.
+
+| HTTP denetimi | Varsayılan sınır |
+|---|---|
+| IP başına istek | 60 saniyede 60 |
+| IP başına işlem bütçesi | 60 saniyede 30 puan |
+| Eşzamanlı işlem | IP başına 4, çalışan sunucu örneği başına 12 |
+| Sunucu örneği | 60 saniyede 120 işlem puanı ve 240 dış istek |
+| Tek çağrı | En fazla 40 dış istek, dış bağlantılar için 45 saniyelik süre |
+| Veri boyutu | 32 KiB istek gövdesi, 3 MiB MCP yanıtı, kaynak yanıtı başına 6 MiB ve çağrı başına toplam 32 MiB okuma bütçesi |
+
+Standart araç çağrısı 1 puan, toplu arama (`fetchAll`), karşılaştırma, aktüel araçları ve takvim kaynağı 3 puan tüketir. `forceRefresh` 1 puan ekler. HTTP 429 alırsanız `Retry-After` süresini bekleyin. Birden fazla kullanıcı aynı çıkış IP adresini paylaşabilir.
+
+Sayaçlar sunucu belleğindedir. Vercel yeni örnekler açtığında sayaçlar ayrı çalışır. Proje genelinde tek kota gereken kullanımlarda ayrıca dağıtık sayaç veya platform güvenlik duvarı gerekir. Uygulama sınırları tek başına harcama tavanı sağlamaz.
 
 ## Proje yapısı
 

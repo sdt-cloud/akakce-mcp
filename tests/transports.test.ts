@@ -12,7 +12,7 @@ async function post(body: unknown, method = 'POST', headers: Record<string, stri
     setHeader(name: string, value: string) { sent[name] = value; },
     end(text = '') { payload = text; },
   };
-  await handler({ method, headers: { host: 'example.test', ...headers }, body } as Parameters<typeof handler>[0],
+  await handler({ method, headers: { host: 'example.test', 'content-type': 'application/json', ...headers }, body } as Parameters<typeof handler>[0],
     response as unknown as Parameters<typeof handler>[1]);
   return { status, sent, data: payload ? JSON.parse(payload) : null };
 }

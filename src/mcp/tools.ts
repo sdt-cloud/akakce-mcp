@@ -13,7 +13,6 @@ import {
 import { z } from 'zod';
 import {
   autocompleteAkakce,
-  getAkakceCacheSummary,
   getAkakceProductDetails,
   searchAkakce,
 } from './akakceClient.ts';
@@ -57,12 +56,6 @@ export async function readMcpResource(uri: string) {
           ),
         },
       ],
-    };
-  }
-
-  if (uri === 'mcp://akakce/cache/recent') {
-    return {
-      contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(getAkakceCacheSummary(), null, 2) }],
     };
   }
 
@@ -370,7 +363,7 @@ export async function executeMcpTool(
                 lowestPriceTry: null, offerCount: 0, error_code: classifyError(err),
                 cheapestOffer: null,
                 topOffers: [],
-                error: err instanceof Error ? err.message : 'Detay alınamadı',
+                error: err instanceof AkakceError ? err.message : 'Detay alınamadı',
               };
             }
           }),
@@ -424,7 +417,7 @@ export async function executeMcpTool(
   } catch (err) {
     const errorPayload: Record<string, unknown> = {
       tool: toolName,
-      error: err instanceof Error ? err.message : 'MCP araç hatası',
+      error: err instanceof AkakceError || err instanceof ToolArgumentError ? err.message : 'MCP araç hatası',
       error_code: err instanceof ToolArgumentError ? 'INVALID_ARGUMENT' : classifyError(err),
       ...(err instanceof AkakceError && err.status ? { httpStatus: err.status } : {}),
     };

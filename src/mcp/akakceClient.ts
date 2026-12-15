@@ -1,3 +1,4 @@
+import { readText, upstreamFetch } from './upstream.ts';
 import { createProductMatcher } from './productMatch.ts';
 import { AkakceError, upstreamError } from './akakceErrors.ts';
 import { collectOffers } from './offerCoverage.ts';
@@ -46,7 +47,7 @@ export function assertAkakceUrl(target: string | URL): URL {
 async function fetchAkakce(target: string, options: RequestInit): Promise<Response> {
   let url = assertAkakceUrl(target);
   for (let redirects = 0; redirects <= AKAKCE_MAX_REDIRECTS; redirects += 1) {
-    const response = await fetch(url, { ...options, redirect: 'manual' });
+    const response = await upstreamFetch(url, options);
     const location = response.headers.get('location');
     if (![301, 302, 303, 307, 308].includes(response.status) || !location) {
       // fetch'in otomatik takip ettiği durumlarla uyum için son URL'yi işaretle.
@@ -377,10 +378,11 @@ async function fetchHtmlWithRetry(targetUrl: string): Promise<{ finalUrl: string
 
   if (!res) throw new AkakceError('NETWORK_ERROR', 'Akakçe yanıt vermedi.');
   if (!res.ok) {
+    await res.body?.cancel();
     throw upstreamError(res.status);
   }
 
-  const html = await res.text();
+  const html = await readText(res);
   if (
     /Attention Required!|Cloudflare|cf-browser-verification/i.test(html) &&
     !html.includes('id="APL"') &&
@@ -401,7 +403,7 @@ async function fetchSingleSearchPage(options: {
   page1Meta?: SinglePageResult;
 }): Promise<SinglePageResult> {
   const { query, sortBy, page, forceRefresh, explicitUrl, page1Meta } = options;
-  const pageCacheKey = (explicitUrl ?? '') + '|' + `${query.toLocaleLowerCase('tr-TR')}|${sortBy}|p${page}`;
+  const pageCacheKey = (explicitUrl ?? '') + '|' + `${query}|${sortBy}|p${page}`;
 
   const cached = PAGE_CACHE.get(pageCacheKey);
   if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
@@ -440,7 +442,7 @@ async function fetchSingleSearchPage(options: {
 
     const products = parseSearchListHtml(html, query);
     if (!products.length && !/ürün bulunamadı|sonuç bulunamadı|aradığınız kriterlere uygun|Aşağıdaki ürünler ilginizi çekebilir/i.test(html)) {
-      checkParserOutput('akakce-arama', html, 0, finalUrl);
+      checkParserOutput('akakce-arama', html, 0);
       throw new AkakceError('PARSE_ERROR', 'Akakçe arama listesi okunamadı.');
     }
     const pager = parsePagerHtml(html, page);
@@ -601,7 +603,7 @@ export async function searchAkakce(options: {
   const startAkPage = fetchAll ? Math.max(1, Math.floor(options.startAkakcePage ?? 1)) : 1;
   const uiPage = fetchAll ? 1 : Math.max(1, Math.floor(options.page ?? 1));
   const limit = fetchAll ? 2500 : Math.min(2500, Math.max(1, Math.floor(options.limit ?? 50)));
-  const cacheKey = `${rawQuery.toLocaleLowerCase('tr-TR')}|${sortBy}|all:${fetchAll ? startAkPage : 0}|p${uiPage}|l${limit}`;
+  const cacheKey = `${rawQuery}|${sortBy}|all:${fetchAll ? startAkPage : 0}|p${uiPage}|l${limit}`;
 
   const cached = SEARCH_CACHE.get(cacheKey);
   if (!options.forceRefresh && cached && cached.expiresAt > Date.now()) {
@@ -869,10 +871,11 @@ async function readSuggestions(q: string): Promise<AkakceAutocompleteGroup[]> {
   });
 
   if (!res.ok) {
+    await res.body?.cancel();
     throw upstreamError(res.status);
   }
 
-  const json = (await res.json()) as {
+  const json = JSON.parse(await readText(res)) as {
     r?: number;
     result?: {
       groups?: Array<{
@@ -951,6 +954,7 @@ function resolveProductTargetUrl(productUrlOrId: string): string {
       throw new AkakceError('INVALID_ARGUMENT', 'Akakçe ürün bağlantısı gerekli.');
     }
     url.hash = '';
+    url.search = '';
     return url.toString();
   }
   if (!/^[1-9]\d{0,15}$/.test(trimmed)) {
@@ -958,7 +962,8 @@ function resolveProductTargetUrl(productUrlOrId: string): string {
   }
   const cached = PRODUCT_URL_BY_ID.get(trimmed);
   if (cached?.akakceUrl) {
-    return cached.akakceUrl;
+    const url = assertAkakceUrl(cached.akakceUrl);
+    return url.origin + url.pathname;
   }
   return `${AKAKCE_BASE}/urun/en-ucuz-x-fiyati,${trimmed}.html`;
 }
@@ -983,11 +988,13 @@ async function readProduct(targetUrl: string): Promise<AkakceProductDetails> {
   });
 
   if (!res.ok) {
+    await res.body?.cancel();
     throw upstreamError(res.status);
   }
 
-  const html = await res.text();
-  const finalUrl = res.url || targetUrl;
+  const html = await readText(res);
+  const final = new URL(res.url || targetUrl);
+  const finalUrl = final.origin + final.pathname;
   const requestedId = extractProductIdFromUrl(new URL(targetUrl).pathname);
   const productId = extractProductIdFromUrl(new URL(finalUrl).pathname);
   if (requestedId && productId !== requestedId) {
@@ -1066,8 +1073,11 @@ async function readProduct(targetUrl: string): Promise<AkakceProductDetails> {
       headers: { ...BROWSER_HEADERS, Accept: 'application/json' },
       signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok) throw upstreamError(response.status);
-    return response.json();
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw upstreamError(response.status);
+    }
+    return JSON.parse(await readText(response));
   });
   const { offers } = coverage;
 
@@ -1209,14 +1219,6 @@ async function readProduct(targetUrl: string): Promise<AkakceProductDetails> {
   const lowestPriceTry = prices.length > 0 ? Math.min(...prices) : null;
   const highestListedPriceTry = prices.length > 0 ? Math.max(...prices) : null;
 
-  if (productId && title) {
-    PRODUCT_URL_BY_ID.set(productId, {
-      title,
-      akakceUrl: finalUrl,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
   const details: AkakceProductDetails = {
     productId,
     title: title || `Akakçe #${productId}`,
@@ -1240,22 +1242,9 @@ async function readProduct(targetUrl: string): Promise<AkakceProductDetails> {
 
   if (!coverage.expansionError) {
     const entry = { expiresAt: Date.now() + CACHE_TTL_MS, data: details };
-    DETAIL_CACHE.set(finalUrl, entry);
+    DETAIL_CACHE.set(targetUrl, entry);
+    if (targetUrl !== finalUrl) DETAIL_CACHE.set(finalUrl, entry);
   }
 
   return details;
-}
-
-export function getAkakceCacheSummary() {
-  return {
-    cachedSearches: SEARCH_CACHE.size,
-    cachedProductDetails: DETAIL_CACHE.size,
-    knownProductIds: Array.from(PRODUCT_URL_BY_ID.entries())
-      .slice(-25)
-      .reverse()
-      .map(([productId, info]) => ({
-        productId,
-        ...info,
-      })),
-  };
 }
