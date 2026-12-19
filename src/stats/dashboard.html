@@ -1,0 +1,851 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>İstatistikler · Akakçe MCP</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      :root {
+        --ink: #16253b;
+        --muted: #566679;
+        --border: #dee6eb;
+        --green: #087568;
+        --tint: #def5ee;
+        --blue: #496cad;
+        --red: #ba4038;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: #f5f7f9;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        font-weight: 600;
+        background: white;
+        border: 1px solid #d4dfe5;
+        border-radius: 9px;
+        padding: 9px 14px;
+        min-height: 42px;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+      button:hover {
+        background: #edf3f6;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      summary:focus-visible,
+      .col:focus-visible {
+        outline: 3px solid #26a395;
+        outline-offset: 2px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(24px, 3vw, 32px);
+        letter-spacing: -1px;
+        line-height: 1.25;
+      }
+      h2 {
+        font-size: 17px;
+        letter-spacing: -0.35px;
+      }
+      p,
+      small {
+        color: var(--muted);
+      }
+      small {
+        font-size: 12px;
+      }
+      nav {
+        background: #132338;
+        color: white;
+      }
+      .wrap {
+        width: min(1140px, 93%);
+        margin: auto;
+      }
+      .row,
+      nav .wrap,
+      .controls,
+      .brand,
+      .legend {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .row,
+      nav .wrap {
+        justify-content: space-between;
+      }
+      nav .wrap {
+        min-height: 70px;
+      }
+      .brand {
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.65px;
+      }
+      .brand span {
+        color: #87e5c8;
+        font-weight: 500;
+      }
+      #exit {
+        background: none;
+        color: #eff5fa;
+        border-color: #43526a;
+        font-size: 13px;
+      }
+      main {
+        padding: 34px 0;
+      }
+      .panel {
+        background: white;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 22px;
+        box-shadow: 0 2px 4px #152b4210;
+        min-width: 0;
+      }
+      #login {
+        max-width: 435px;
+        margin: clamp(22px, 10vh, 115px) auto;
+        padding: 32px;
+      }
+      .kicker {
+        font-size: 11px;
+        font-weight: 750;
+        letter-spacing: 1.6px;
+        text-transform: uppercase;
+        color: var(--green);
+        margin-bottom: 12px;
+      }
+      #login p {
+        margin: 10px 0 22px;
+        line-height: 1.65;
+      }
+      label {
+        font-weight: 650;
+      }
+      input {
+        display: block;
+        width: 100%;
+        margin: 7px 0 14px;
+        padding: 12px;
+        border: 1px solid #b8c7d1;
+        border-radius: 9px;
+        font-size: 16px;
+      }
+      #login button {
+        width: 100%;
+        background: var(--green);
+        color: white;
+        padding: 12px;
+        border: 0;
+      }
+      #login button:hover {
+        background: #035f54;
+      }
+      details {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 20px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        color: var(--ink);
+        margin-bottom: 8px;
+      }
+      code {
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      #notice {
+        color: var(--red);
+        background: #fff3ec;
+        border-radius: 10px;
+        padding: 12px 16px;
+        margin: 12px auto;
+        max-width: 720px;
+      }
+      .title {
+        margin-bottom: 24px;
+      }
+      .title p {
+        font-size: 13px;
+        margin-top: 5px;
+      }
+      .ranges {
+        display: flex;
+        padding: 3px;
+        background: #e5ebef;
+        border-radius: 11px;
+      }
+      .ranges button {
+        border: none;
+        background: transparent;
+        padding: 6px 14px;
+        min-height: 36px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .ranges [aria-pressed='true'] {
+        color: var(--green);
+        background: white;
+        box-shadow: 0 1px 4px #23364c20;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+      .metric {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .metric b {
+        font-size: 32px;
+        letter-spacing: -1px;
+        line-height: 1.2;
+      }
+      .metric p {
+        font-weight: 600;
+        font-size: 13px;
+      }
+      .metric:first-child {
+        background: #09695f;
+        color: white;
+        border-color: transparent;
+      }
+      .metric:first-child p,
+      .metric:first-child small {
+        color: #dbfff5;
+      }
+      .wide {
+        grid-column: span 3;
+      }
+      .half {
+        grid-column: span 2;
+      }
+      .legend {
+        gap: 16px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .legend span:before {
+        content: '';
+        display: inline-block;
+        margin-right: 6px;
+        background: var(--green);
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+      }
+      .legend span + span:before {
+        background: #bdcde7;
+      }
+      .chart {
+        margin: 20px 0 12px;
+        position: relative;
+        display: flex;
+        padding-left: 40px;
+        height: 205px;
+      }
+      .axis {
+        position: absolute;
+        left: 40px;
+        right: 0;
+        top: 10px;
+        bottom: 30px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .axis i {
+        position: relative;
+        border-top: 1px dashed #dce4ea;
+      }
+      .axis em {
+        font-style: normal;
+        position: absolute;
+        right: calc(100% + 6px);
+        top: -10px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      #bars {
+        position: relative;
+        display: flex;
+        width: 100%;
+        height: 100%;
+        padding: 10px 0 30px;
+      }
+      .col {
+        position: relative;
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: end;
+        flex-direction: column;
+        min-width: 0;
+        border-radius: 5px;
+      }
+      .col:hover,
+      .col:focus {
+        background: #0e826708;
+      }
+      .col i {
+        width: 65%;
+        max-width: 42px;
+        background: #bdcde7;
+        border-radius: 4px 4px 0 0;
+      }
+      .col i + i {
+        background: var(--green);
+        border-radius: 0;
+      }
+      .col i:only-of-type {
+        border-radius: 4px 4px 0 0;
+      }
+      .col span {
+        position: absolute;
+        bottom: -26px;
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      #point {
+        min-height: 20px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .summary {
+        display: grid;
+        align-content: start;
+      }
+      .stat {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        border-bottom: 1px solid #edf0f4;
+        padding: 13px 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .stat:last-child {
+        border: 0;
+      }
+      .stat b {
+        font-size: 16px;
+        color: var(--ink);
+        white-space: nowrap;
+      }
+      .panel > p {
+        font-size: 13px;
+        margin-top: 5px;
+      }
+      .ranks {
+        margin-top: 16px;
+        max-height: 295px;
+        overflow: auto;
+        padding-right: 4px;
+      }
+      .rank {
+        margin: 0 0 15px;
+      }
+      .rank:last-child {
+        margin-bottom: 2px;
+      }
+      .rank div {
+        display: flex;
+        justify-content: space-between;
+        gap: 15px;
+        font-size: 13px;
+      }
+      .rank span {
+        overflow-wrap: anywhere;
+      }
+      .rank b {
+        white-space: nowrap;
+      }
+      .track {
+        background: #eff3f6;
+        height: 6px;
+        display: block;
+        border-radius: 3px;
+        margin-top: 7px;
+      }
+      .track i {
+        display: block;
+        height: 100%;
+        border-radius: inherit;
+        background: var(--green);
+      }
+      #clients i {
+        background: var(--blue);
+      }
+      #failures i {
+        background: var(--red);
+      }
+      .blank {
+        padding: 22px 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      footer {
+        margin: 18px 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      footer p {
+        max-width: 800px;
+        margin-bottom: 8px;
+      }
+      @media (max-width: 870px) {
+        .grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .wide,
+        .summary {
+          grid-column: span 2;
+        }
+        .summary .stat {
+          padding: 8px 0;
+        }
+        .controls {
+          margin-top: 5px;
+        }
+      }
+      @media (max-width: 540px) {
+        .wrap {
+          width: 92%;
+        }
+        nav .wrap {
+          min-height: 60px;
+        }
+        .brand {
+          font-size: 17px;
+        }
+        main {
+          padding: 22px 0;
+        }
+        .grid {
+          gap: 10px;
+          margin-bottom: 10px;
+        }
+        .panel {
+          padding: 15px;
+          border-radius: 13px;
+        }
+        .metric b {
+          font-size: 26px;
+        }
+        .metric p {
+          font-size: 12px;
+        }
+        .metric {
+          gap: 5px;
+          padding: 13px;
+        }
+        .metric small {
+          font-size: 11px;
+        }
+        .controls {
+          width: 100%;
+          justify-content: space-between;
+          gap: 4px;
+        }
+        .ranges button {
+          padding: 6px 10px;
+        }
+        button {
+          padding: 7px 11px;
+        }
+        .title {
+          margin-bottom: 16px;
+        }
+        .chart {
+          height: 176px;
+          margin-right: 6px;
+        }
+        .col span {
+          font-size: 10px;
+        }
+        #login {
+          padding: 23px;
+        }
+        #point {
+          font-size: 12px;
+        }
+        .legend {
+          gap: 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <div class="wrap">
+        <div class="brand">
+          <svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#82e6c4" />
+            <path
+              d="M9 25v-7m9 7V10m9 15V14"
+              fill="none"
+              stroke="#12333c"
+              stroke-width="4"
+              stroke-linecap="round"
+            /></svg
+          >Akakçe <span>MCP</span>
+        </div>
+        <button id="exit" hidden>Çıkış yap</button>
+      </div>
+    </nav>
+    <main class="wrap">
+      <p id="notice" role="alert" hidden></p>
+      <form id="login" class="panel" hidden>
+        <div class="kicker">Yönetici erişimi</div>
+        <h1>Kullanım istatistikleri</h1>
+        <p>Ürün aramalarını, araç çağrılarını ve hata oranlarını görmek için giriş yap.</p>
+        <label for="key">Yönetici anahtarı</label>
+        <input
+          id="key"
+          type="password"
+          autocomplete="current-password"
+          required
+          maxlength="256"
+          spellcheck="false"
+        />
+        <button>Panele gir</button>
+        <details>
+          <summary>Anahtarı nerede bulabilirim?</summary>
+          Vercel’de projenin Environment Variables bölümündeki <code>STATS_ADMIN_KEY</code> değerini
+          kullan. Oturum 8 saat açık kalır.
+        </details>
+      </form>
+      <section id="dashboard" hidden>
+        <div class="row title">
+          <div>
+            <h1>Kullanım özeti</h1>
+            <p id="date" aria-live="polite"></p>
+          </div>
+          <div class="controls">
+            <div class="ranges" role="group" aria-label="Zaman aralığı">
+              <button data-days="1" aria-pressed="true">Bugün</button
+              ><button data-days="7" aria-pressed="false">7 gün</button
+              ><button data-days="30" aria-pressed="false">30 gün</button>
+            </div>
+            <button id="refresh">Yenile</button>
+          </div>
+        </div>
+        <div class="grid">
+          <div class="panel metric">
+            <p>Araç çağrısı</p>
+            <b id="calls"></b><small id="success"></small>
+          </div>
+          <div class="panel metric">
+            <p>Ürün sorgusu</p>
+            <b id="searches"></b><small>Arama ve karşılaştırma</small>
+          </div>
+          <div class="panel metric">
+            <p>Tekil kaynak</p>
+            <b id="sources"></b><small id="sourceLabel"></small>
+          </div>
+          <div class="panel metric">
+            <p>Ort. yanıt süresi</p>
+            <b id="latency"></b><small>Araç çağrıları</small>
+          </div>
+        </div>
+        <div class="grid">
+          <section class="panel wide">
+            <div class="row">
+              <h2>İstek trafiği</h2>
+              <div class="legend"><span>Araç çağrısı</span><span>Protokol işlemi</span></div>
+            </div>
+            <div class="chart">
+              <div class="axis" aria-hidden="true"></div>
+              <div id="bars" aria-label="İstek dağılımı"></div>
+            </div>
+            <div id="point" aria-live="polite"></div>
+          </section>
+          <section class="panel summary">
+            <h2>İşlem özeti</h2>
+            <div class="stat">Toplam istek<b id="requests"></b></div>
+            <div class="stat">Bağlantı başlatma<b id="initializations"></b></div>
+            <div class="stat">Sonuçsuz sorgu<b id="empty"></b></div>
+            <div class="stat">Araç hatası<b id="errors"></b></div>
+            <div class="stat">Hata oranı<b id="rate"></b></div>
+            <div class="stat">Protokol hatası<b id="protocolErrors"></b></div>
+          </section>
+          <section class="panel half">
+            <h2>En sık çıkan ürünler</h2>
+            <p>Arama ve karşılaştırmalarda ilk sıradaki ürünler</p>
+            <div class="ranks" id="products"></div>
+          </section>
+          <section class="panel half">
+            <h2>Araç kullanımı</h2>
+            <p>Başarılı ve başarısız çağrıların toplamı</p>
+            <div class="ranks" id="tools"></div>
+          </section>
+          <section class="panel half">
+            <h2>İstemciler</h2>
+            <p>İstemci başlığına göre tahmini dağılım</p>
+            <div class="ranks" id="clients"></div>
+          </section>
+          <section class="panel half">
+            <h2>Hata nedenleri</h2>
+            <p>Başarısız araç çağrıları</p>
+            <div class="ranks" id="failures"></div>
+          </section>
+        </div>
+        <footer>
+          <div id="last"></div>
+          <details>
+            <summary>Sayılar nasıl hesaplanıyor?</summary>
+            <p>
+              İstekler, canlı MCP sunucusunda işleme alınan çağrılardır. Bağlantı, listeleme ve bildirim
+              gibi protokol işlemleri ayrı sayılır. Girişte engellenen istekler ve yerel kullanım kapsam
+              dışıdır.
+            </p>
+            <p>
+              Tekil kaynak, gün içinde aynı ağ adresi ve istemci ailesinden gelen araç çağrılarını bir
+              kez sayar. Birden fazla kişi aynı kaynağı kullanabilir. 7 ve 30 günlük görünümde yalnızca
+              istek kaydedilen günlerin ortalaması gösterilir.
+            </p>
+            <p>
+              Ürün sıralaması yalnızca Akakçe’nin ilk sonuçlarından hesaplanır. Ham arama metni ve IP
+              adresi kaydedilmez. Günlük özetler 30 gün tutulur. Kayıt başlamadan önceki günler ve kayıt
+              kesintileri boş görünebilir.
+            </p>
+          </details>
+        </footer>
+      </section>
+    </main>
+    <script nonce="STATS_NONCE">
+      'use strict';
+      const $ = (id) => document.getElementById(id);
+      const fmt = (n) => n.toLocaleString('tr-TR', { maximumFractionDigits: 1 });
+      const time = (value) =>
+        new Intl.DateTimeFormat('tr-TR', {
+          timeZone: 'Europe/Istanbul',
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        }).format(value);
+      const node = (tag, text) => {
+        const e = document.createElement(tag);
+        if (text !== undefined) e.textContent = text;
+        return e;
+      };
+      const ranges = [...document.querySelectorAll('[data-days]')];
+      let active = 1,
+        busy = false,
+        current;
+      function rank(id, rows, empty) {
+        const list = $(id);
+        list.replaceChildren();
+        if (!rows.length) {
+          const p = node('p', empty);
+          p.className = 'blank';
+          list.append(p);
+          return;
+        }
+        for (const item of rows) {
+          const row = node('div'),
+            label = node('div'),
+            track = node('span'),
+            fill = node('i');
+          row.className = 'rank';
+          track.className = 'track';
+          fill.style.width = (100 * item.count) / rows[0].count + '%';
+          label.append(node('span', item.label), node('b', fmt(item.count)));
+          track.append(fill);
+          row.append(label, track);
+          list.append(row);
+        }
+      }
+      function chart(data) {
+        const bars = $('bars'),
+          axis = document.querySelector('.axis'),
+          series = data.series;
+        bars.replaceChildren();
+        axis.replaceChildren();
+        const max = 4 * Math.max(1, Math.ceil(Math.max(...series.map((s) => s.requests)) / 4));
+        for (let i = 4; i >= 0; i--) {
+          const line = node('i');
+          line.append(node('em', fmt((max * i) / 4)));
+          axis.append(line);
+        }
+        const step = Math.ceil(series.length / (window.innerWidth < 540 ? 5 : 9));
+        series.forEach((s, index) => {
+          const col = node('div');
+          col.className = 'col';
+          col.tabIndex = 0;
+          const label = data.days === 1 ? s.label : s.label.slice(5).split('-').reverse().join('.');
+          const message =
+            label +
+            ' · ' +
+            fmt(s.requests) +
+            ' istek · ' +
+            fmt(s.calls) +
+            ' çağrı · ' +
+            fmt(s.errors) +
+            ' hata';
+          col.setAttribute('aria-label', message);
+          for (const count of [s.requests - s.calls, s.calls]) {
+            const part = node('i');
+            part.style.height = (100 * count) / max + '%';
+            col.append(part);
+          }
+          if (s.calls === s.requests) col.lastChild.style.borderRadius = '4px 4px 0 0';
+          if (index % step === 0) col.append(node('span', label));
+          const show = () => {
+            $('point').textContent = message;
+          };
+          col.onmouseenter = col.onfocus = col.onclick = show;
+          bars.append(col);
+        });
+        $('point').textContent = data.requests
+          ? fmt(data.calls) + ' araç çağrısı · ' + fmt(data.protocol) + ' protokol işlemi'
+          : 'Bu dönemde henüz kayıt yok.';
+      }
+      function render(data) {
+        current = data;
+        active = data.days;
+        ranges.forEach((button) =>
+          button.setAttribute('aria-pressed', String(Number(button.dataset.days) === active)),
+        );
+        for (const id of [
+          'calls',
+          'searches',
+          'sources',
+          'requests',
+          'initializations',
+          'empty',
+          'errors',
+          'protocolErrors',
+        ])
+          $(id).textContent = fmt(data[id]);
+        $('date').textContent = 'Türkiye saati · ' + time(data.now) + ' itibarıyla';
+        $('latency').textContent =
+          data.averageMs === null
+            ? '—'
+            : data.averageMs < 1000
+              ? fmt(data.averageMs) + ' ms'
+              : fmt(data.averageMs / 1000) + ' sn';
+        $('success').textContent = fmt(data.calls - data.errors) + ' başarılı';
+        $('rate').textContent = data.calls ? '%' + fmt((100 * data.errors) / data.calls) : '—';
+        $('sourceLabel').textContent = active === 1 ? 'Günlük tahmin' : 'Kayıtlı gün ortalaması';
+        $('last').textContent = data.last
+          ? 'Dönemdeki ilk kayıt ' + time(data.first) + ' · Son istek ' + time(data.last)
+          : 'Kayıtlar ilk MCP isteğiyle başlar.';
+        chart(data);
+        rank('products', data.products, 'Bu dönemde listelenecek ürün yok.');
+        rank('tools', data.tools, 'Henüz araç çağrısı yok.');
+        rank('clients', data.clients, 'Henüz istemci verisi yok.');
+        rank(
+          'failures',
+          data.failures,
+          data.calls ? 'Bu dönemde araç hatası kaydedilmedi.' : 'Henüz araç çağrısı yok.',
+        );
+        $('dashboard').hidden = $('exit').hidden = false;
+        $('login').hidden = true;
+      }
+      function locked() {
+        current = null;
+        $('dashboard').hidden = $('exit').hidden = true;
+        $('login').hidden = false;
+        $('key').value = '';
+      }
+      async function request(payload) {
+        const r = await fetch('/api/stats', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          cache: 'no-store',
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!r.ok) throw r.status;
+        return r.json();
+      }
+      async function run(action, days = active) {
+        if (busy) return;
+        busy = true;
+        $('notice').hidden = true;
+        const controls = document.querySelectorAll('button');
+        controls.forEach((b) => (b.disabled = true));
+        try {
+          if (action === 'logout') {
+            await request({ action });
+            location.replace(location.pathname);
+            return;
+          }
+          if (action === 'login') {
+            const key = $('key').value.trim();
+            $('key').value = '';
+            await request({ action, key });
+          }
+          render(await request({ action: 'report', days }));
+        } catch (e) {
+          if (e === 401 || !current) locked();
+          if (e === 401 && action === 'start') return;
+          $('notice').textContent =
+            e === 401
+              ? action === 'login'
+                ? 'Yönetici anahtarı geçersiz.'
+                : 'Oturum sona erdi. Tekrar giriş yap.'
+              : action === 'logout'
+                ? 'Çıkış yapılamadı. Tekrar dene.'
+                : 'Veriler alınamadı. Bağlantıyı kontrol edip tekrar dene.';
+          $('notice').hidden = false;
+        } finally {
+          busy = false;
+          controls.forEach((b) => (b.disabled = false));
+        }
+      }
+      $('login').onsubmit = (e) => {
+        e.preventDefault();
+        run('login');
+      };
+      $('exit').onclick = () => run('logout');
+      $('refresh').onclick = () => run('refresh');
+      ranges.forEach((b) => (b.onclick = () => run('refresh', Number(b.dataset.days))));
+      window.onpageshow = (e) => {
+        if (e.persisted) location.reload();
+      };
+      window.onresize = () => {
+        if (current) chart(current);
+      };
+      run('start');
+    </script>
+  </body>
+</html>

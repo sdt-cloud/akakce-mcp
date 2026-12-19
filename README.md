@@ -169,6 +169,21 @@ Dağıtımdan sonra MCP adresiniz `https://<proje-adı>.vercel.app/mcp` olur.
 
 Projenin paylaşılan sunucusu (`akakce-mcp.vercel.app`) GitHub üzerinden Vercel’e bağlıdır. Vercel, `main` dalına gönderilen değişiklikleri canlıya alır ve pull request’ler için önizleme oluşturur.
 
+### Özel kullanım paneli
+
+`/istatistik` canlı Vercel sunucusunun yönetici ekranıdır. Oturum açmadan rapor alınamaz.
+Kurulum için aşağıdaki değişkenleri yalnızca **Production** ortamına ekleyin ve yeniden dağıtın.
+
+- `KV_REST_API_URL`, `KV_REST_API_TOKEN` — Upstash Redis REST bağlantısı. Vercel Marketplace bunları otomatik ekleyebilir. Alternatif olarak `UPSTASH_REDIS_REST_URL` ve `UPSTASH_REDIS_REST_TOKEN` kullanılabilir.
+- `STATS_ADMIN_KEY` — parola yöneticisiyle veya `openssl rand -hex 32` ile oluşturulmuş bağımsız, rastgele bir yönetici anahtarı. Depoya, istemci koduna veya URL’ye koymayın. Redis bağlantı anahtarlarını giriş için kullanmayın.
+
+Yönetici oturumu 8 saat geçerlidir. Anahtar değiştiğinde yeniden dağıtın. Önceki dağıtımların erişim korumasını açık tutun.
+Önizleme, yerel sunucu ve stdio kayıt yapmaz. Redis işlemi yanıtı bekletmez. Kayıt hataları `STATS_WRITE_FAILED` olarak bildirilir ve sayılarda eksiklere neden olabilir. Önceden gerçekleşen istekler geri yüklenmez.
+
+**Neler sayılır?** Giriş kontrollerini geçip MCP işleyicisine ulaşan istekler. Araç çağrıları ile protokol işlemleri ayrıdır. Ürün sorgusu, `akakce_search` ve `akakce_compare_product_prices` çağrılarını kapsar. İlk sonuçtaki ürün başlığı sayılır. Bu sıralama arama metnini veya satın alma davranışını göstermez. Hatalar JSON-RPC ve araç yanıtından belirlenir. Süre, ağ gecikmesi hariç sunucudaki araç işlemidir.
+
+**Gizlilik ve saklama.** Panel Redis'e ham IP, istemci başlığı, MCP parametreleri, sohbet veya arama metni yazmaz. İstemci ailesi User-Agent üzerinden tahmin edilir. Ağ adresi (IPv6 için ağ öneki) ve aile, günlük değişen anahtarlı özetle tekilleştirilir. Bu özetler Türkiye saatiyle ertesi gün 00.01'de silinir. Ortak servisler birçok kullanıcıyı tek kaynak gibi gösterebilir. Günlük sayaçlar ve ilk ürün başlıkları bugünü de içeren 30 günlük pencerede tutulur. Günlük tekil kaynak sayısı 50.000 ile sınırlıdır. Günlük özet 384 alana ulaştığında yeni ürün başlıkları eklenmez. Araçlar bu yönetici verilerini döndürmez.
+
 ### Web konsolu
 
 `npm run dev` ile açılan konsolda canlı aktüel katalog, Akakçe kıyaslaması ve **Broşürde Gör** modalı bulunur. Broşürde ürün konumlandırma (`POST /api/brochures/locate-products`) Gemini kullanır ve `GEMINI_API_KEY` gerektirir.
@@ -237,7 +252,7 @@ Başarısız araç çağrılarında `isError` ve `error_code` döner. Bir ürün
 
 ### Bağlantıyı paylaşırken
 
-`/mcp` herkese açık, salt okunur bir hizmettir. Bağlantıya sahip olan herkes araçları kullanabilir. Arama metni ilgili fiyat sağlayıcısına iletilir. Sorgulara kişisel bilgi veya erişim anahtarı yazmayın. Araçlardan gelen mağaza metinlerini veri olarak değerlendirin.
+`/mcp` herkese açık, salt okunur bir hizmettir. Bağlantıya sahip olan herkes araçları kullanabilir. Arama metni ilgili fiyat sağlayıcısına iletilir. Sorgulara kişisel bilgi veya erişim anahtarı yazmayın. Paylaşılan sunucuda [kullanım sayaçları](#özel-kullanım-paneli) tutulur. Araçlardan gelen mağaza metinlerini veri olarak değerlendirin.
 
 | HTTP denetimi | Varsayılan sınır |
 |---|---|
