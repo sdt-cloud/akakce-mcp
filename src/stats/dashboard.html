@@ -160,6 +160,11 @@
         border-radius: 9px;
         font-size: 16px;
       }
+      #key-help {
+        display: block;
+        margin: -6px 0 16px;
+        overflow-wrap: anywhere;
+      }
       #login button {
         width: 100%;
         background: var(--green);
@@ -540,15 +545,22 @@
           id="key"
           type="password"
           autocomplete="current-password"
+          autocapitalize="none"
+          autocorrect="off"
+          aria-describedby="key-help"
           required
           maxlength="256"
           spellcheck="false"
         />
+        <small id="key-help" aria-live="polite"
+          >Anahtar değerini veya STATS_ADMIN_KEY=… satırını yapıştır.</small
+        >
         <button>Panele gir</button>
         <details>
           <summary>Anahtarı nerede bulabilirim?</summary>
-          Vercel’de projenin Environment Variables bölümündeki <code>STATS_ADMIN_KEY</code> değerini
-          kullan. Oturum 8 saat açık kalır.
+          Vercel’de projenin <b>Environment Variables</b> bölümünü aç.
+          <code>STATS_ADMIN_KEY</code> satırında <b>⋯ → Copy to Clipboard</b> seçeneğini kullan. Yalnızca
+          bu satırı kopyala. Oturum 8 saat açık kalır.
         </details>
       </form>
       <section id="dashboard" hidden>
@@ -785,7 +797,43 @@
         $('dashboard').hidden = $('exit').hidden = true;
         $('login').hidden = false;
         $('key').value = '';
+        $('key-help').textContent = keyHelp;
       }
+      // Strip only presentation added by copying a single assignment from Vercel.
+      // The server still compares the entire resulting value exactly.
+      function pastedKey(raw) {
+        let value = raw
+          .trim()
+          .replace(/^[\u200B\u200E\u200F]+|[\u200B\u200E\u200F]+$/gu, '')
+          .trim();
+        value = value.replace(/^(?:export\s+)?STATS_ADMIN_KEY\s*=\s*/, '').trim();
+        const quoted = value.match(/^(?:"([^"]*)"|'([^']*)'|“([^”]*)”|‘([^’]*)’)$/u);
+        if (quoted) value = quoted.slice(1).find((x) => x !== undefined);
+        return value;
+      }
+      const keyHelp = $('key-help').textContent;
+      function checkInput() {
+        const value = pastedKey($('key').value);
+        let reason = '';
+        if (value === 'STATS_ADMIN_KEY')
+          reason = 'Yalnızca değişken adı kopyalandı. Satırın sağındaki menüden değeri kopyala.';
+        else if (/^[*•●·]+$/u.test(value))
+          reason = 'Gizlenmiş değer kopyalandı. Vercel’de Copy to Clipboard seçeneğini kullan.';
+        else if (/^(?:export\s+)?(?:KV_|UPSTASH_|REDIS_)\w+\s*=|^(?:https?|rediss?):\/\//i.test(value))
+          reason = 'Bu bir bağlantı bilgisi. STATS_ADMIN_KEY satırını kopyala.';
+        else if (value.length < 32) reason = 'Anahtar eksik görünüyor. Değeri baştan sona kopyala.';
+        $('key-help').textContent = !value
+          ? keyHelp
+          : reason ||
+            value.length +
+              ' karakter · ' +
+              (value === $('key').value ? 'Anahtar değeri' : 'Yapıştırılan değer ayrıştırıldı');
+        return { value, reason };
+      }
+      $('key').oninput = () => {
+        $('notice').hidden = true;
+        checkInput();
+      };
       async function request(payload) {
         const r = await fetch('/api/stats', {
           method: 'POST',
@@ -799,6 +847,7 @@
       }
       async function run(action, days = active) {
         if (busy) return;
+        let verified = false;
         busy = true;
         $('notice').hidden = true;
         const controls = document.querySelectorAll('button');
@@ -810,9 +859,17 @@
             return;
           }
           if (action === 'login') {
-            const key = $('key').value.trim();
+            const { value: key, reason } = checkInput();
             $('key').value = '';
+            $('key-help').textContent = keyHelp;
+            if (reason) {
+              $('notice').textContent = reason;
+              $('notice').hidden = false;
+              $('key').focus();
+              return;
+            }
             await request({ action, key });
+            verified = true;
           }
           render(await request({ action: 'report', days }));
         } catch (e) {
@@ -821,7 +878,9 @@
           $('notice').textContent =
             e === 401
               ? action === 'login'
-                ? 'Yönetici anahtarı geçersiz.'
+                ? verified
+                  ? 'Anahtar doğrulandı ancak oturum açılamadı. Tarayıcıda bu site için çerezlere izin ver.'
+                  : 'Anahtar eşleşmedi. Vercel’de STATS_ADMIN_KEY satırındaki menüden Copy to Clipboard seçeneğini kullan.'
                 : 'Oturum sona erdi. Tekrar giriş yap.'
               : action === 'logout'
                 ? 'Çıkış yapılamadı. Tekrar dene.'

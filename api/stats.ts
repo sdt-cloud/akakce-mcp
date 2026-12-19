@@ -57,19 +57,32 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
   )
     return send(403);
   if (Number(req.headers['content-length']) > 1024) return send(413);
-  const body = req.body as { action?: unknown; key?: unknown; days?: unknown } | undefined;
+  let raw: unknown;
+  try {
+    raw = req.body;
+    if (Buffer.isBuffer(raw)) raw = raw.toString('utf8');
+    if (typeof raw === 'string') {
+      if (Buffer.byteLength(raw) > 1024) return send(413);
+      raw = JSON.parse(raw);
+    }
+  } catch {
+    return send(400);
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return send(400);
+  const body = raw as { action?: unknown; key?: unknown; days?: unknown };
+  if (body.action !== 'login' && body.action !== 'report' && body.action !== 'logout') return send(400);
   const setCookie = (value: string, seconds: number) =>
     res.setHeader(
       'Set-Cookie',
       cookie + '=' + value + '; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=' + seconds,
     );
-  if (body?.action === 'logout') {
+  if (body.action === 'logout') {
     setCookie('', 0);
     return send(200);
   }
   const key = process.env.STATS_ADMIN_KEY;
   if (!key || key.length < 32 || process.env.VERCEL_ENV !== 'production') return send(503);
-  if (body?.action === 'login') {
+  if (body.action === 'login') {
     if (!same(body.key, key)) return send(401);
     setCookie(sign(Date.now() + lifetime * 1000, key), lifetime);
     return send(200);
@@ -80,8 +93,7 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
     ?.slice(cookie.length + 1);
   const expiry = Number(session?.split('.')[0]);
   if (!(expiry > Date.now()) || !same(session, sign(expiry, key))) return send(401);
-  if (body?.action !== 'report' || (body.days !== 1 && body.days !== 7 && body.days !== 30))
-    return send(400);
+  if (body.days !== 1 && body.days !== 7 && body.days !== 30) return send(400);
   try {
     return send(200, await report(body.days));
   } catch {
