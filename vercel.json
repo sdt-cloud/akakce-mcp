@@ -4,11 +4,18 @@
     {
       "source": "/mcp",
       "destination": "/api/mcp"
+    },
+    {
+      "source": "/istatistik",
+      "destination": "/api/stats"
     }
   ],
   "functions": {
     "api/mcp.ts": {
       "maxDuration": 60
+    },
+    "api/stats.ts": {
+      "includeFiles": "src/stats/dashboard.html"
     }
   }
 }

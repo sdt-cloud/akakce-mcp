@@ -119,7 +119,8 @@ function cost(body: { id?: unknown; method?: string; params?: {
   return (batch ? 3 : 1) + (args?.forceRefresh === true || args?.forceRefresh === 'true' ? 1 : 0);
 }
 
-export async function runRequest(req: IncomingMessage & { body?: unknown }, res: ServerResponse, client: Counter) {
+export async function runRequest(req: IncomingMessage & { body?: unknown }, res: ServerResponse, client: Counter,
+  observe?: (body: unknown, reply: unknown) => void) {
   let body;
   try {
     const raw = req.body;
@@ -136,11 +137,18 @@ export async function runRequest(req: IncomingMessage & { body?: unknown }, res:
     typeof body?.id === 'string' || Number.isSafeInteger(body?.id) ? body.id : null);
   try {
     const result = await withRequestBudget(() => dispatch(body, req.headers['mcp-protocol-version']));
-    if (!result.data) { res.writeHead(result.status).end(); return; }
+    // Only dispatched requests are measured. Telemetry must never change an MCP response.
+    const dispatched: unknown = body;
+    function notify(reply: unknown) {
+      try { observe?.(dispatched, reply); } catch { /* optional adapter */ }
+    }
+    if (!result.data) { notify(null); res.writeHead(result.status).end(); return; }
     const data = JSON.stringify(result.data);
     if (Buffer.byteLength(data) > 3 * 1024 * 1024) {
+      notify({ error: true });
       return fail(res, 502, 'Yanıt çok büyük. Daha küçük bir limit seçin.', result.data.id);
     }
+    notify(result.data);
     res.writeHead(result.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(data);
   } finally {
