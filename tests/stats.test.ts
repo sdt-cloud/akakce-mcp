@@ -131,6 +131,12 @@ test('session, origin, range allowlist, preview isolation and Redis failures', a
   assert.equal((await post(query)).status, 401);
   assert.equal((await post({ action: 'login', key: 'wrong' })).status, 401);
   assert.equal((await post({ action: 'login', key }, '', 'https://other.test')).status, 403);
+  const text = JSON.stringify({ action: 'login', key });
+  assert.equal((await post(text)).status, 200);
+  assert.equal((await post(Buffer.from(text))).status, 200);
+  assert.equal((await post('{')).status, 400);
+  assert.equal((await post(undefined)).status, 400);
+  assert.equal((await post({ action: 'login', key: key + 'x' })).status, 401);
   const login = await post({ action: 'login', key });
   assert.match(login.header, /HttpOnly; Secure; SameSite=Strict/);
   assert.ok(!login.header.includes(key));
